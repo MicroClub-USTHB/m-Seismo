@@ -208,7 +208,6 @@ func (p *Processor) Process(ctx context.Context, id uuid.UUID) error {
 	if err != nil {
 		return fmt.Errorf("list attachments of report %s: %w", id, err)
 	}
-
 	enrichCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 
@@ -223,15 +222,16 @@ func (p *Processor) Process(ctx context.Context, id uuid.UUID) error {
 	var wg sync.WaitGroup
 	wg.Add(5)
 
-	// 1. Crash event (existing Sentry logic keeps the processor's context timeout)
+	// 1. Crash event (the processor context bounds provider lookup latency)
 	go func() {
 		defer wg.Done()
-		if r.Sentry != nil && p.crashes != nil {
-			event, err := p.crashes.ForReport(ctx, row.AppID, &r)
-			if err != nil {
-				slog.WarnContext(ctx, "Sentry details unavailable; retaining crash reference", "report", id, "err", err)
-			}
-			crashEvent = event
+	if p.crashes != nil {
+		var resolveErr error
+		crashEvent, resolveErr = p.crashes.ForReport(ctx, row.AppID, &r)
+		if resolveErr != nil {
+			// Crash reporter delays or outages must not discard or indefinitely
+			// delay the issue. Resolvers retain validated links when possible.
+			slog.WarnContext(ctx, "crash details unavailable", "report", id, "err", resolveErr)
 		}
 	}()
 
