@@ -20,46 +20,9 @@ export type ReceiverMode =
   | 'offline'
   | 'rateLimited';
 
-export interface StoredReport {
-  readonly reportId: string;
-  readonly schemaVersion: number;
-  readonly type: string;
-  readonly trigger: string;
-  readonly description: string | null;
-  readonly error: {
-    readonly type: string;
-    readonly message: string;
-    readonly stack?: string;
-    readonly fingerprint: string;
-    readonly occurrences: number;
-    readonly handled?: boolean;
-  } | null;
-  readonly breadcrumbs: ReadonlyArray<{
-    readonly category: string;
-    readonly message: string;
-    readonly level?: string;
-    readonly data?: Record<string, unknown>;
-  }>;
-  readonly networkFailures: ReadonlyArray<{
-    readonly method: string;
-    readonly url: string;
-    readonly status?: number;
-  }>;
-  readonly screenshot: {
-    readonly name: string;
-    readonly mimeType: string;
-    readonly sizeBytes: number;
-    readonly dataBase64Length?: number;
-  } | null;
-  readonly context: {
-    readonly url?: string;
-    readonly timestamp: string;
-    readonly application: Record<string, unknown>;
-    readonly browser?: { readonly name?: string; readonly version?: string };
-    readonly platform?: string;
-    readonly viewport?: { readonly width: number; readonly height: number };
-  };
-}
+export type { StoredReport } from '../wire';
+export { allText, description, pageUrl } from '../wire';
+import type { StoredReport } from '../wire';
 
 /** Clears stored reports + counters and returns the receiver to `ok` mode. */
 export async function resetReceiver(request: APIRequestContext): Promise<void> {

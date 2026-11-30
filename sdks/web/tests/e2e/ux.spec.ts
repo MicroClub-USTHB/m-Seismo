@@ -147,25 +147,31 @@ test.describe('output viewer', () => {
 test.describe('viewer XSS safety', () => {
   test('hostile stored content renders as inert text', async ({ page }) => {
     const hostile = {
-      schemaVersion: 2,
-      sdkVersion: '0.0.0',
-      reportId: 'xss-report-id',
-      type: 'manual',
-      trigger: 'form',
-      description: '<img src=x onerror="window.__xss=1"><script>window.__xss=1</script>',
-      error: null,
-      context: { timestamp: new Date().toISOString(), application: {} },
+      schema_version: 1,
+      id: '0192a5f0-7c3e-7d4a-9b1e-3f6a2c8d4e51',
+      installation_id: '5b8f2c1e-9a4d-4e7b-8c3f-1d2e6a9b0c47',
+      session_id: 's-1',
+      occurred_at: new Date().toISOString(),
+      platform: 'web',
+      sdk: { name: 'm-seismo-web', version: '0.0.0' },
+      environment: 'production',
+      release: { version: '1', build: '1' },
+      trigger: 'manual',
+      device: { os_name: 'macOS', os_version: 'unknown', model: '<b>x</b>' },
+      user_input: { description: '<img src=x onerror="window.__xss=1"><script>window.__xss=1</script>' },
       breadcrumbs: [
         {
           timestamp: new Date().toISOString(),
-          category: 'interaction',
+          kind: 'tap',
           message: '<b>bold</b><script>window.__xss=1</script>',
         },
       ],
-      networkFailures: [],
-      screenshot: null,
     };
-    const response = await page.request.post(ENDPOINT, { data: hostile });
+    const response = await page.request.post(ENDPOINT, {
+      multipart: {
+        report: { name: 'report.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(hostile)) },
+      },
+    });
     expect(response.ok()).toBe(true);
 
     await page.goto('/');
