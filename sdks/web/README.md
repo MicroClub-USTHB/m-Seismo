@@ -72,6 +72,8 @@ From `sdks/web/`:
 Open Playwright report with `npx playwright show-report`.  
 The e2e suites use the mock receiver, which can play outages (`503`, `429`, timeouts) on demand. `tests/backend` runs the SDK against the real backend started with Docker, to check that both agree on the format, the key and CORS.
 
+**CI:** `.github/workflows/web-ci.yml` runs typecheck, unit tests and build on Node 20, then the tests against the real backend.
+
 ## Main components
 
 | Folder | Responsibility |
