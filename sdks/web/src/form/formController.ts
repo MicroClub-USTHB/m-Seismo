@@ -142,7 +142,7 @@ function template(screenshotEnabled: boolean): string {
         id="mseismo-file"
         data-testid="mseismo-screenshot"
         type="file"
-        accept="image/png,image/jpeg,image/webp"
+        accept="image/png,image/jpeg"
       />
       <p class="file-info" data-testid="mseismo-file-info"></p>
     `
