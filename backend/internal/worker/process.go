@@ -225,13 +225,14 @@ func (p *Processor) Process(ctx context.Context, id uuid.UUID) error {
 	// 1. Crash event (the processor context bounds provider lookup latency)
 	go func() {
 		defer wg.Done()
-	if p.crashes != nil {
-		var resolveErr error
-		crashEvent, resolveErr = p.crashes.ForReport(ctx, row.AppID, &r)
-		if resolveErr != nil {
-			// Crash reporter delays or outages must not discard or indefinitely
-			// delay the issue. Resolvers retain validated links when possible.
-			slog.WarnContext(ctx, "crash details unavailable", "report", id, "err", resolveErr)
+		if p.crashes != nil {
+			var resolveErr error
+			crashEvent, resolveErr = p.crashes.ForReport(ctx, row.AppID, &r)
+			if resolveErr != nil {
+				// Crash reporter delays or outages must not discard or indefinitely
+				// delay the issue. Resolvers retain validated links when possible.
+				slog.WarnContext(ctx, "crash details unavailable", "report", id, "err", resolveErr)
+			}
 		}
 	}()
 
