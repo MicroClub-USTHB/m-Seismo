@@ -1,9 +1,8 @@
 /**
  * Report payload types.
  *
- * The shape below is the SDK's implementation of the **ASSUMED** draft contract
- * in `docs/backend-contract.md`. It has NOT been verified against the real Go
- * backend; field names and nesting may change.
+ * The SDK's own report shape, what `beforeSend` sees. The transport turns it
+ * into the backend's format (`spec/report.schema.json`, see `transport/wire.ts`).
  */
 import type {
   DiagnosticSource,
@@ -107,14 +106,14 @@ export interface ReportContext {
 /**
  * A user-supplied screenshot, embedded inline as base64.
  *
- * **ASSUMED** shape (see `docs/backend-contract.md`): inline base64 in the JSON
- * body, not multipart or a separate upload. `dataBase64` carries no data-URL
- * prefix (it is the raw base64 of the file bytes).
+ * Kept as base64 in the report; the transport sends the bytes as the
+ * `screenshot` part. `dataBase64` carries no data-URL prefix (it is the raw
+ * base64 of the file bytes).
  */
 export interface ScreenshotAttachment {
   /** Original file name, e.g. `screen.png`. */
   readonly name: string;
-  /** IANA media type; one of `image/png`, `image/jpeg`, `image/webp`. */
+  /** IANA media type; `image/png` or `image/jpeg`. */
   readonly mimeType: string;
   /** Size of the decoded image in bytes. */
   readonly sizeBytes: number;
