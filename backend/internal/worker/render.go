@@ -146,16 +146,7 @@ func crashSection(r *ingest.Report, info reportInfo) string {
 	// trace is the symbolicated one and the link opens the crash in Firebase.
 	if event := crashlytics; event != nil {
 		b.WriteString("#### Firebase Crashlytics\n\n")
-		if event.Title != "" {
-			b.WriteString("**" + text(event.Title) + "**\n\n")
-		}
-		if len(event.StackTrace) > 0 {
-			b.WriteString(code(strings.Join(event.StackTrace[:min(len(event.StackTrace), maxStackFrames)], "\n")) + "\n")
-		}
-		if event.URL != "" {
-			// The URL comes from the Crashlytics API, not from the report.
-			fmt.Fprintf(&b, "[View in Firebase Crashlytics](%s)\n\n", event.URL)
-		}
+		b.WriteString(crashlyticsDetails(event))
 	}
 	if ref := r.Sentry; ref != nil {
 		fmt.Fprintf(&b, "**Sentry event:** `%s`\n\n", text(ref.EventID))
@@ -164,6 +155,32 @@ func crashSection(r *ingest.Report, info reportInfo) string {
 			fmt.Fprintf(&b, "[View in Sentry](%s)\n\n", event.URL)
 		}
 	}
+	return b.String()
+}
+
+// crashlyticsDetails renders a Crashlytics crash: title, trace and link.
+func crashlyticsDetails(event *crashprovider.Event) string {
+	var b strings.Builder
+	if event.Title != "" {
+		b.WriteString("**" + text(event.Title) + "**\n\n")
+	}
+	if len(event.StackTrace) > 0 {
+		b.WriteString(code(strings.Join(event.StackTrace[:min(len(event.StackTrace), maxStackFrames)], "\n")) + "\n")
+	}
+	if event.URL != "" {
+		// The URL comes from the Crashlytics API, not from the report.
+		fmt.Fprintf(&b, "[View in Firebase Crashlytics](%s)\n\n", event.URL)
+	}
+	return b.String()
+}
+
+// crashFollowUpComment is the comment added once Crashlytics has the crash
+// of a report whose issue was opened without it.
+func crashFollowUpComment(reportID string, event *crashprovider.Event) string {
+	var b strings.Builder
+	b.WriteString("### Firebase Crashlytics\n\n")
+	fmt.Fprintf(&b, "Crashlytics has now processed the crash of report `%s`.\n\n", text(reportID))
+	b.WriteString(crashlyticsDetails(event))
 	return b.String()
 }
 
