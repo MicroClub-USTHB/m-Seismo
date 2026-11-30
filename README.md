@@ -240,7 +240,11 @@ await MSeismo.instance.checkForPendingCrash();
 ```js
 import { init, openReportForm } from '@m-seismo/web';
 
-init({ endpoint: 'https://seismo.example.com/api/v1/reports', appVersion: '1.0.0' });
+init({
+  endpoint: 'https://seismo.example.com/api/v1/reports',
+  projectKey: 'msk_…',
+  appVersion: '1.0.0',
+});
 openReportForm(); // or let users press Ctrl+Enter
 ```
 
