@@ -26,6 +26,7 @@
     "test:coverage": "vitest run --coverage",
     "test:e2e": "playwright test",
     "test:e2e:local": "playwright test --project=chromium --project=firefox",
+    "test:e2e:backend": "playwright test -c playwright.backend.config.ts",
     "test:acceptance": "playwright test tests/e2e/acceptance --retries=0",
     "test:all": "npm run typecheck && npm run test:coverage && npm run build && npm run test:e2e:local",
     "lab": "node test-app/scripts/build-minified.mjs && vite",
