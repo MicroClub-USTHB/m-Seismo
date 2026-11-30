@@ -19,6 +19,9 @@ import (
 	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/config"
 )
 
+// ReportsPath is where the SDKs send reports (spec/ingestion.md).
+const ReportsPath = "/api/v1/reports"
+
 // Routes is implemented by each handler package. Mount receives the
 // /api/v1 router; protected routes wrap themselves in AuthMiddleware.
 type Routes interface {
@@ -47,9 +50,13 @@ func NewRouter(p routerParams, cfg *config.Config) http.Handler {
 	r.Use(middleware.Recoverer)
 	// The dashboard (server.frontend_url) is a separate origin calling this
 	// API with a bearer token; browsers refuse that cross-origin call
-	// without this. No cookies are involved, so credentials stay off.
+	// without this. The web SDK sends reports from any site that embeds
+	// it, so the report endpoint accepts every origin. No cookies are
+	// involved, so credentials stay off.
 	r.Use(cors.Handler(cors.Options{
-		AllowedOrigins:   []string{cfg.Server.FrontendURL},
+		AllowOriginFunc: func(r *http.Request, origin string) bool {
+			return origin == cfg.Server.FrontendURL || r.URL.Path == ReportsPath
+		},
 		AllowedMethods:   []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete},
 		AllowedHeaders:   []string{"Authorization", "Content-Type"},
 		AllowCredentials: false,

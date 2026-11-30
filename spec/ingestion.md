@@ -33,6 +33,9 @@ Other parts are ignored.
   the same body, so the answer reveals nothing about which keys exist.
 - Rotation: an app can have several active keys. Ship a build with
   the new key, then revoke the old one; a revoked key is refused at once.
+- Browsers: the web SDK runs on the app's own site, so this endpoint
+  answers CORS requests from any origin (`POST`, with the `Authorization`
+  and `Content-Type` headers, no cookies).
 
 ## 3. What the backend does, in order
 
