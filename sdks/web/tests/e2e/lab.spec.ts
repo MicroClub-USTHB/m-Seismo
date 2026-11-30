@@ -55,6 +55,8 @@ function writeResults(project: string, results: LabResult[]): void {
 
 test.describe('error laboratory', () => {
   test('every scenario matches its expected category', async ({ page }, testInfo) => {
+    // 25 scenarios, several of which wait on retries and timeouts.
+    test.setTimeout(120_000);
     await openLab(page);
     const results = (await page.evaluate(() => window.__labRunAll!(true))) as LabResult[];
     assertAccepted(results);
@@ -116,8 +118,12 @@ test.describe('error laboratory', () => {
     await page.keyboard.press('Escape');
     const reports = await page.evaluate(async () => {
       const response = await fetch('http://localhost:4010/__reports');
-      return (await response.json()) as { count: number; reports: Array<{ screenshot?: { name?: string } }> };
+      return (await response.json()) as {
+        count: number;
+        reports: Array<{ user_input?: { description?: string }; screenshot?: { mimeType?: string } | null }>;
+      };
     });
-    expect(reports.reports.some((report) => report.screenshot?.name === 'real.png')).toBe(true);
+    const sent = reports.reports.find((report) => report.user_input?.description === 'E25 real file input');
+    expect(sent?.screenshot?.mimeType).toBe('image/png');
   });
 });

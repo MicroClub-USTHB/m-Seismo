@@ -7,6 +7,8 @@
  */
 
 /** A stored report as returned by `/__reports` (screenshot data redacted). */
+import { toView } from '../../receiverView';
+
 export interface StoredScreenshotMeta {
   readonly name: string;
   readonly mimeType: string;
@@ -96,19 +98,31 @@ export class ReceiverClient {
     if (!response.ok) throw new Error(`receiver setMode(${mode}) failed: HTTP ${response.status}`);
   }
 
+  /** Stored reports, shown in the SDK's own shape (see `receiverView.ts`). */
   async getReports(options: { full?: boolean; type?: string } = {}): Promise<ReportsResponse> {
     const params = new URLSearchParams();
     if (options.full) params.set('full', '1');
-    if (options.type !== undefined) params.set('type', options.type);
     const suffix = params.size > 0 ? `?${params.toString()}` : '';
     const response = await this.request(`/__reports${suffix}`);
     if (!response.ok) throw new Error(`receiver getReports failed: HTTP ${response.status}`);
-    return (await response.json()) as ReportsResponse;
+    const body = (await response.json()) as { reports: unknown[] };
+    let reports = body.reports.map((report) => toView(report) as unknown as StoredReport);
+    if (options.type !== undefined) reports = reports.filter((report) => report.type === options.type);
+    return { count: reports.length, reports };
   }
 
   async getStats(): Promise<ReceiverStats> {
     const response = await this.request('/__stats');
     if (!response.ok) throw new Error(`receiver getStats failed: HTTP ${response.status}`);
-    return (await response.json()) as ReceiverStats;
+    const stats = (await response.json()) as Omit<ReceiverStats, 'byType' | 'byFingerprint'>;
+    const byType: Record<string, number> = {};
+    const byFingerprint: Record<string, number> = {};
+    for (const report of (await this.getReports()).reports) {
+      const type = report.type ?? 'unknown';
+      byType[type] = (byType[type] ?? 0) + 1;
+      const fingerprint = report.error?.fingerprint;
+      if (fingerprint !== undefined) byFingerprint[fingerprint] = (byFingerprint[fingerprint] ?? 0) + 1;
+    }
+    return { ...stats, byType, byFingerprint };
   }
 }

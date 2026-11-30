@@ -4,6 +4,7 @@
  */
 import { expect, test } from '@playwright/test';
 import {
+  description,
   getReports,
   openForm,
   resetReceiver,
@@ -28,8 +29,10 @@ test('E: an unreachable backend keeps the form open and a retry succeeds', async
   await openForm(page);
   await submitDescription(page, 'Please do not lose this text');
 
+  // The SDK retries twice (about 2.5 s) before giving up.
   await expect(page.getByTestId('mseismo-message')).toContainText(
     'Could not reach the server',
+    { timeout: 15_000 },
   );
   await expect(page.getByTestId('mseismo-dialog')).toBeVisible();
   await expect(page.getByTestId('mseismo-send')).toHaveText('Try again');
@@ -45,7 +48,7 @@ test('E: an unreachable backend keeps the form open and a retry succeeds', async
 
   const reports = await getReports(request);
   expect(reports).toHaveLength(1);
-  expect(reports[0]!.description).toBe('Please do not lose this text');
+  expect(description(reports[0]!)).toBe('Please do not lose this text');
 
   const ids = await submitStartIds(page);
   expect(ids).toHaveLength(2);
@@ -79,7 +82,8 @@ test('E: a rate-limited response (429) surfaces the status', async ({ page, requ
   await openForm(page);
   await submitDescription(page, 'too many reports');
 
-  await expect(page.getByTestId('mseismo-message')).toContainText('HTTP 429');
+  // 429 is retried after Retry-After (1 s here) before giving up.
+  await expect(page.getByTestId('mseismo-message')).toContainText('HTTP 429', { timeout: 15_000 });
   await expect(page.getByTestId('mseismo-dialog')).toBeVisible();
   expect(await getReports(request)).toHaveLength(0);
 });

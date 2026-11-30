@@ -1,42 +1,22 @@
 import { expect, test, type APIRequestContext } from '@playwright/test';
+import { RECEIVER, storedReports, type StoredReport } from './wire';
 
-const RECEIVER = 'http://localhost:4010';
-
-interface StoredReport {
-  schemaVersion: number;
-  reportId: string;
-  type: string;
-  trigger: string;
-  description: string | null;
-  error: {
-    type: string;
-    message: string;
-    flags?: string[];
-    fingerprint?: string;
-    occurrences?: number;
-    context?: Record<string, unknown>;
-  } | null;
-}
-
-interface ReportsResponse {
-  count: number;
-  reports: StoredReport[];
-}
-
-async function reports(request: APIRequestContext): Promise<ReportsResponse> {
-  return (await (await request.get(`${RECEIVER}/__reports`)).json()) as ReportsResponse;
+async function reports(request: APIRequestContext): Promise<{ count: number; reports: StoredReport[] }> {
+  return storedReports(request);
 }
 
 async function stats(request: APIRequestContext): Promise<{
   storedCount: number;
-  byType: Record<string, number>;
-  byFingerprint: Record<string, number>;
+  byTrigger: Record<string, number>;
 }> {
   return (await (await request.get(`${RECEIVER}/__stats`)).json()) as {
     storedCount: number;
-    byType: Record<string, number>;
-    byFingerprint: Record<string, number>;
+    byTrigger: Record<string, number>;
   };
+}
+
+function logText(report: StoredReport): string {
+  return (report.logs ?? []).map((line) => line.message).join('\n');
 }
 
 async function submitForm(page: import('@playwright/test').Page, text: string): Promise<void> {
@@ -50,7 +30,7 @@ test.beforeEach(async ({ page, request }) => {
   await page.goto('/');
 });
 
-test('A: a manual form report is typed manual and carries schemaVersion 2', async ({
+test('A: a manual form report is sent as a manual report in schema version 1', async ({
   page,
   request,
 }) => {
@@ -60,14 +40,14 @@ test('A: a manual form report is typed manual and carries schemaVersion 2', asyn
   const stored = await reports(request);
   expect(stored.count).toBe(1);
   const report = stored.reports[0]!;
-  expect(report.schemaVersion).toBe(2);
-  expect(report.type).toBe('manual');
-  expect(report.trigger).toBe('form');
-  expect(report.description).toBe('processor lab manual report');
-  expect(report.error).toBeNull();
+  expect(report.schema_version).toBe(1);
+  expect(report.trigger).toBe('manual');
+  expect(report.auto_submitted).toBe(false);
+  expect(report.user_input?.description).toBe('processor lab manual report');
+  expect(report.crash).toBeUndefined();
 });
 
-test('B: a manual report made after an error becomes manual_with_error', async ({
+test('B: a manual report made after an error carries the error', async ({
   page,
   request,
 }) => {
@@ -78,13 +58,12 @@ test('B: a manual report made after an error becomes manual_with_error', async (
 
   await expect.poll(async () => (await reports(request)).count).toBe(1);
   const report = (await reports(request)).reports[0]!;
-  expect(report.type).toBe('manual_with_error');
-  expect(report.trigger).toBe('form');
-  expect(report.error?.fingerprint).toMatch(/^[0-9a-f]{16}$/);
-  expect(report.error?.occurrences).toBeGreaterThanOrEqual(1);
+  expect(report.trigger).toBe('manual');
+  expect(report.consent).toBe('given');
+  expect(report.crash?.stack_trace.length).toBeGreaterThan(0);
 });
 
-test('C: autoReport=errors sends an uncaught error as automatic_error', async ({
+test('C: autoReport=errors sends an uncaught error as a non-fatal crash', async ({
   page,
   request,
 }) => {
@@ -93,10 +72,11 @@ test('C: autoReport=errors sends an uncaught error as automatic_error', async ({
 
   await expect.poll(async () => (await reports(request)).count).toBe(1);
   const report = (await reports(request)).reports[0]!;
-  expect(report.type).toBe('automatic_error');
-  expect(report.trigger).toBe('automatic');
-  expect(report.description).toBeNull();
-  expect(report.error?.message).toContain('automatic uncaught error');
+  expect(report.trigger).toBe('non_fatal');
+  expect(report.auto_submitted).toBe(true);
+  expect(report.consent).toBe('not_required');
+  expect(report.user_input).toBeUndefined();
+  expect(report.crash?.reason).toContain('automatic uncaught error');
 });
 
 test('D: autoReport=off does not send automatically', async ({ page, request }) => {
@@ -105,7 +85,7 @@ test('D: autoReport=off does not send automatically', async ({ page, request }) 
   expect((await reports(request)).count).toBe(0);
 });
 
-test('E: captureException is sent as captured_exception with secrets scrubbed', async ({
+test('E: captureException is sent with its context and secrets scrubbed', async ({
   page,
   request,
 }) => {
@@ -113,22 +93,20 @@ test('E: captureException is sent as captured_exception with secrets scrubbed', 
 
   await expect.poll(async () => (await reports(request)).count).toBe(1);
   const report = (await reports(request)).reports[0]!;
-  expect(report.type).toBe('captured_exception');
-  expect(report.trigger).toBe('api');
-  expect(report.error?.fingerprint).toMatch(/^[0-9a-f]{16}$/);
-  expect(report.error?.context?.['feature']).toBe('checkout');
-  expect(report.error?.context?.['token']).toBe('[REDACTED]');
-  expect(JSON.stringify(report.error)).not.toContain('super-secret-token-value-1234567890');
+  expect(report.trigger).toBe('non_fatal');
+  expect(logText(report)).toContain('"feature":"checkout"');
+  expect(logText(report)).toContain('"token":"[REDACTED]"');
+  expect(JSON.stringify(report)).not.toContain('super-secret-token-value-1234567890');
 });
 
-test('F: captureMessage is sent as captured_message', async ({ page, request }) => {
+test('F: captureMessage is sent with the message', async ({ page, request }) => {
   await page.getByTestId('rp-capture-message').click();
 
   await expect.poll(async () => (await reports(request)).count).toBe(1);
   const report = (await reports(request)).reports[0]!;
-  expect(report.type).toBe('captured_message');
-  expect(report.error?.type).toBe('Message');
-  expect(report.error?.message).toContain('captured message');
+  expect(report.auto_submitted).toBe(true);
+  expect(report.crash?.type).toBe('Message');
+  expect(report.crash?.reason).toContain('captured message');
 });
 
 test('G: repeats inside the window are deduped, then counted on the next send', async ({
@@ -141,7 +119,7 @@ test('G: repeats inside the window are deduped, then counted on the next send', 
   await page.getByTestId('rp-repeat-10').click();
   await expect.poll(async () => (await reports(request)).count).toBe(1);
   const first = (await reports(request)).reports[0]!;
-  expect(first.error?.occurrences).toBe(1);
+  expect(logText(first)).not.toContain('times since it was last reported');
 
   // After the window closes, the next occurrence is sent and reports the
   // accumulated count (10 previous + this one).
@@ -149,40 +127,39 @@ test('G: repeats inside the window are deduped, then counted on the next send', 
   await page.getByTestId('rp-repeat-10').click();
   await expect.poll(async () => (await reports(request)).count).toBe(2);
   const second = (await reports(request)).reports[1]!;
-  expect(second.error?.fingerprint).toBe(first.error?.fingerprint);
-  expect(second.error?.occurrences).toBe(11);
+  expect(second.crash?.reason).toBe(first.crash?.reason);
+  expect(logText(second)).toContain('This error happened 11 times since it was last reported.');
 });
 
-test('H: the same message from two code paths yields two fingerprints', async ({
+test('H: the same message from two code paths is sent twice', async ({
   page,
   request,
 }) => {
   await page.getByTestId('rp-two-paths').click();
 
   await expect.poll(async () => (await reports(request)).count).toBe(2);
-  const fingerprints = (await reports(request)).reports.map((r) => r.error?.fingerprint);
-  expect(fingerprints[0]).not.toBe(fingerprints[1]);
-  expect(fingerprints[0]).toMatch(/^[0-9a-f]{16}$/);
+  const [one, two] = (await reports(request)).reports;
+  expect(one!.crash?.reason).toBe(two!.crash?.reason);
+  expect(one!.crash?.stack_trace).not.toEqual(two!.crash?.stack_trace);
 });
 
 test('I: five different messages produce five reports', async ({ page, request }) => {
   await page.getByTestId('rp-different-messages').click();
 
   await expect.poll(async () => (await reports(request)).count).toBe(5);
-  const types = new Set((await reports(request)).reports.map((r) => r.type));
-  expect(types).toEqual(new Set(['captured_message']));
+  const types = new Set((await reports(request)).reports.map((r) => r.crash?.type));
+  expect(types).toEqual(new Set(['Message']));
 });
 
-test('J: an error without a stack gets a weak-fingerprint flag', async ({ page, request }) => {
+test('J: an error without a stack still gets a stack trace line', async ({ page, request }) => {
   await page.getByTestId('rp-weak-no-stack').click();
 
   await expect.poll(async () => (await reports(request)).count).toBe(1);
   const report = (await reports(request)).reports[0]!;
-  expect(report.error?.fingerprint).toMatch(/^[0-9a-f]{16}$/);
-  expect(report.error?.flags).toContain('weak-fingerprint');
+  expect(report.crash?.stack_trace.length).toBeGreaterThan(0);
 });
 
-test('K: a cross-origin script error is auto-reported with a weak fingerprint', async ({
+test('K: a cross-origin script error is auto-reported', async ({
   page,
   request,
 }) => {
@@ -191,15 +168,8 @@ test('K: a cross-origin script error is auto-reported with a weak fingerprint', 
 
   await expect.poll(async () => (await reports(request)).count).toBe(1);
   const report = (await reports(request)).reports[0]!;
-  expect(report.type).toBe('automatic_error');
-  expect(report.error?.fingerprint).toMatch(/^[0-9a-f]{16}$/);
-
-  // Chrome masks a cross-origin script error to "Script error." and the
-  // collector flags it (which forces a weak fingerprint). Firefox can expose a
-  // real stack instead, so only assert the weak flag when it was flagged.
-  if (report.error?.flags?.includes('cross-origin-script-error')) {
-    expect(report.error?.flags).toContain('weak-fingerprint');
-  }
+  expect(report.trigger).toBe('non_fatal');
+  expect(report.crash).toBeDefined();
 });
 
 test('L: tiny limits rate-limit automatic/captured sends', async ({ page, request }) => {
@@ -210,7 +180,7 @@ test('L: tiny limits rate-limit automatic/captured sends', async ({ page, reques
   await page.waitForTimeout(300);
   const summary = await stats(request);
   expect(summary.storedCount).toBe(2);
-  expect(summary.byType['captured_message']).toBe(2);
+  expect(summary.byTrigger['non_fatal']).toBe(2);
 });
 
 test('M: beforeSend dropping automatic reports keeps manual ones', async ({
@@ -237,11 +207,11 @@ test('N: a throwing beforeSend still sends the report unmodified', async ({
 
   await expect.poll(async () => (await reports(request)).count).toBe(1);
   const report = (await reports(request)).reports[0]!;
-  expect(report.type).toBe('automatic_error');
-  expect(report.error?.message).toContain('automatic uncaught error');
+  expect(report.trigger).toBe('non_fatal');
+  expect(report.crash?.reason).toContain('automatic uncaught error');
 });
 
-test('O: receiver stats group stored reports by type and fingerprint', async ({
+test('O: receiver stats group stored reports by trigger', async ({
   page,
   request,
 }) => {
@@ -252,8 +222,6 @@ test('O: receiver stats group stored reports by type and fingerprint', async ({
 
   await expect.poll(async () => (await reports(request)).count).toBe(3);
   const summary = await stats(request);
-  expect(summary.byType['manual']).toBe(1);
-  expect(summary.byType['captured_exception']).toBe(1);
-  expect(summary.byType['captured_message']).toBe(1);
-  expect(Object.keys(summary.byFingerprint).length).toBeGreaterThanOrEqual(1);
+  expect(summary.byTrigger['manual']).toBe(1);
+  expect(summary.byTrigger['non_fatal']).toBe(2);
 });

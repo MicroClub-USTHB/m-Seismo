@@ -1,8 +1,8 @@
 /**
  * Local mock ingest receiver — Phase 2.
  *
- * A tiny, dependency-free Node HTTP server that behaves like the **ASSUMED**
- * backend contract in `docs/backend-contract.md`. It exists ONLY so the browser
+ * A tiny Node HTTP server that answers like the m-Seismo ingestion API
+ * (`spec/ingestion.md`). It exists ONLY so the browser
  * can make real cross-origin requests during development and e2e tests. It is
  * NOT the real backend and encodes unverified assumptions.
  *
@@ -13,9 +13,9 @@
  *                          Add ?full=1 to include screenshot base64 data;
  *                          by default screenshot.dataBase64 is replaced with
  *                          screenshot.dataBase64Length to keep responses small.
- *                          Add ?type=manual_with_error to filter by report type.
+ *                          Add ?type=non_fatal to filter by trigger.
  *   GET  /__stats          {preflightCount, requestCount, storedCount, mode,
- *                           byType, byFingerprint}
+ *                           byTrigger}
  *   GET  /__viewer         a self-contained HTML page that renders the stored
  *                          reports readably (no external assets). Screenshot
  *                          base64 is shown as metadata only. Presentation of the
@@ -25,11 +25,10 @@
  *                          ok|fail500|fail413|slow|offline|rateLimited; delayMs overrides
  *                          the slow-mode delay for this session (reset restores
  *                          the default)
- *   POST /api/reports      validate + store a report (201 {id})
- *                          schemaVersion 2 is validated against
- *                          docs/report.schema.json (single source of truth, via
- *                          ajv, a devDependency). schemaVersion 1 is still
- *                          accepted and validated with the legacy checker.
+ *   POST /api/reports      multipart/form-data with a `report` part valid
+ *                          against spec/report.schema.json and an optional
+ *                          JPEG or PNG `screenshot` part; stores it once per
+ *                          report ID and answers 202 {id, status}
  *                          Other methods => 405 (Allow: POST, OPTIONS)
  *   GET  /cross-origin-script.js
  *                          JS that throws on load, served WITHOUT CORS headers so
@@ -56,7 +55,7 @@
 import http from 'node:http';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import Ajv from 'ajv';
+import Ajv2020 from 'ajv/dist/2020.js';
 
 const PORT = Number(process.env.PORT ?? 4010);
 const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN ?? 'http://localhost:5173';
@@ -78,7 +77,7 @@ function setCors(res) {
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
   res.setHeader(
     'Access-Control-Allow-Headers',
-    'Content-Type, X-MSeismo-Key',
+    'Content-Type, Authorization',
   );
   res.setHeader('Access-Control-Max-Age', '600');
   res.setHeader('Vary', 'Origin');
@@ -109,35 +108,14 @@ function readBody(req) {
         reject(Object.assign(new Error('payload too large'), { code: 413 }));
         return;
       }
-      resolve(Buffer.concat(chunks).toString('utf8'));
+      const body = Buffer.concat(chunks);
+      resolve(req.rawBody ? body : body.toString('utf8'));
     });
     req.on('error', reject);
   });
 }
 
-function isNonEmptyString(value) {
-  return typeof value === 'string' && value.length > 0;
-}
-
-const ALLOWED_SCREENSHOT_MIME = new Set(['image/png', 'image/jpeg', 'image/webp']);
-
-/** Validates an inline screenshot attachment. Returns an error string or null. */
-function validateScreenshot(screenshot) {
-  if (typeof screenshot !== 'object' || screenshot === null) {
-    return 'screenshot must be null or an object';
-  }
-  if (!isNonEmptyString(screenshot.name)) return 'screenshot.name must be a non-empty string';
-  if (!ALLOWED_SCREENSHOT_MIME.has(screenshot.mimeType)) {
-    return 'screenshot.mimeType must be image/png, image/jpeg, or image/webp';
-  }
-  if (typeof screenshot.sizeBytes !== 'number' || screenshot.sizeBytes < 0) {
-    return 'screenshot.sizeBytes must be a non-negative number';
-  }
-  if (!isNonEmptyString(screenshot.dataBase64)) {
-    return 'screenshot.dataBase64 must be a non-empty base64 string';
-  }
-  return null;
-}
+const ALLOWED_SCREENSHOT_MIME = new Set(['image/png', 'image/jpeg']);
 
 /**
  * Returns a copy of the report with the screenshot's base64 payload replaced by
@@ -157,161 +135,62 @@ function redactScreenshot(report) {
   };
 }
 
-/** Validates an optional context sub-object against the ASSUMED contract. */
-function validateContext(context) {
-  if (typeof context !== 'object' || context === null) return 'context must be an object';
+// --- Schema validation -------------------------------------------------------
+// spec/report.schema.json is the contract every SDK and the backend share. ajv
+// is a devDependency of the SDK workspace; the receiver is a dev tool, never
+// shipped.
+const SCHEMA_PATH = new URL('../../../../spec/report.schema.json', import.meta.url);
+const schema = JSON.parse(readFileSync(fileURLToPath(SCHEMA_PATH), 'utf8'));
+const validateSchema = new Ajv2020({ allErrors: true, strict: false }).compile(schema);
 
-  // url: optional; when present must be a string.
-  if (context.url !== undefined && typeof context.url !== 'string') {
-    return 'context.url must be a string when present';
-  }
-  if (!isNonEmptyString(context.timestamp)) {
-    return 'context.timestamp must be a non-empty string';
-  }
-  if (Number.isNaN(Date.parse(context.timestamp))) {
-    return 'context.timestamp must be an ISO date';
-  }
-
-  // browser: optional; wrong types are rejected, unknown sub-fields accepted.
-  if (context.browser !== undefined) {
-    const browser = context.browser;
-    if (typeof browser !== 'object' || browser === null) {
-      return 'context.browser must be an object when present';
-    }
-    if (browser.name !== undefined && typeof browser.name !== 'string') {
-      return 'context.browser.name must be a string when present';
-    }
-    if (browser.version !== undefined && typeof browser.version !== 'string') {
-      return 'context.browser.version must be a string when present';
-    }
-  }
-
-  // platform: optional string.
-  if (context.platform !== undefined && typeof context.platform !== 'string') {
-    return 'context.platform must be a string when present';
-  }
-
-  // viewport: optional { width, height } of finite positive numbers.
-  if (context.viewport !== undefined) {
-    const viewport = context.viewport;
-    if (typeof viewport !== 'object' || viewport === null) {
-      return 'context.viewport must be an object when present';
-    }
-    if (
-      typeof viewport.width !== 'number' ||
-      !Number.isFinite(viewport.width) ||
-      viewport.width <= 0 ||
-      typeof viewport.height !== 'number' ||
-      !Number.isFinite(viewport.height) ||
-      viewport.height <= 0
-    ) {
-      return 'context.viewport must have positive numeric width and height';
-    }
-  }
-
-  // application: required object; unknown sub-fields accepted.
-  if (typeof context.application !== 'object' || context.application === null) {
-    return 'context.application must be an object';
-  }
-  return null;
-}
-
-// --- Schema validation (schemaVersion 2) ------------------------------------
-// docs/report.schema.json is the single source of truth. ajv is a devDependency
-// of the SDK workspace; the receiver is a dev tool, never shipped.
-const SCHEMA_PATH = new URL('../../docs/report.schema.json', import.meta.url);
-let validateV2 = null;
-try {
-  const schema = JSON.parse(readFileSync(fileURLToPath(SCHEMA_PATH), 'utf8'));
-  validateV2 = new Ajv({ allErrors: true, strict: false }).compile(schema);
-} catch (error) {
-  // eslint-disable-next-line no-console -- startup problem must be visible.
-  console.warn(
-    `[mock-receiver] WARNING: could not load docs/report.schema.json (${error?.message ?? error}); schemaVersion 2 will use the legacy checks only.`,
-  );
-}
-
-/** Top-level keys the SDK sends; anything else is logged as unknown. */
-const KNOWN_TOP_LEVEL_KEYS = new Set([
-  'schemaVersion',
-  'sdkVersion',
-  'reportId',
-  'type',
-  'trigger',
-  'description',
-  'error',
-  'context',
-  'breadcrumbs',
-  'networkFailures',
-  'screenshot',
-]);
-
-function logUnknownFields(report) {
-  const unknown = Object.keys(report).filter((key) => !KNOWN_TOP_LEVEL_KEYS.has(key));
-  if (unknown.length > 0) {
-    // eslint-disable-next-line no-console -- tolerated-but-logged per contract.
-    console.warn(`[mock-receiver] report ${report.reportId} carried unknown fields: ${unknown.join(', ')}`);
-  }
-}
-
-/** Legacy validation for schemaVersion 1 payloads (kept for compatibility). */
-function validateV1(report) {
-  if (!isNonEmptyString(report.sdkVersion)) return 'sdkVersion must be a non-empty string';
-  if (!isNonEmptyString(report.reportId)) return 'reportId must be a non-empty string';
-  if (!isNonEmptyString(report.description)) return 'description must be a non-empty string';
-
-  if (report.error !== null) {
-    if (typeof report.error !== 'object') return 'error must be null or an object';
-    if (!isNonEmptyString(report.error.type)) return 'error.type must be a non-empty string';
-    if (!isNonEmptyString(report.error.message)) return 'error.message must be a non-empty string';
-  }
-
-  const contextError = validateContext(report.context);
-  if (contextError) return contextError;
-
-  if (!Array.isArray(report.breadcrumbs)) return 'breadcrumbs must be an array';
-  if (!Array.isArray(report.networkFailures)) return 'networkFailures must be an array';
-  if (report.screenshot !== null) {
-    const screenshotError = validateScreenshot(report.screenshot);
-    if (screenshotError) return screenshotError;
-  }
-  return null;
-}
-
-/**
- * Validates a report. schemaVersion 2 is checked against docs/report.schema.json;
- * schemaVersion 1 uses the legacy checker. Returns an error string or null.
- */
+/** Validates the `report` part. Returns an error string or null. */
 function validateReport(report) {
-  if (typeof report !== 'object' || report === null) return 'body must be a JSON object';
-
-  // A raw userAgent field is never sent by the SDK. Store it if it arrives, but
-  // flag it so an accidental leak is obvious in the receiver log.
-  if (report.userAgent !== undefined) {
-    // eslint-disable-next-line no-console -- deliberate accidental-leak warning.
-    console.warn(
-      '[mock-receiver] WARNING: report carried a raw "userAgent" field; the SDK must not send this.',
-    );
+  if (typeof report !== 'object' || report === null) return 'report must be a JSON object';
+  if (report.schema_version !== 1) {
+    return `schema_version ${JSON.stringify(report.schema_version)} is not supported`;
   }
-
-  if (report.schemaVersion === 1) {
-    return validateV1(report);
+  if (!validateSchema(report)) {
+    const first = validateSchema.errors?.[0];
+    const where = first?.instancePath && first.instancePath.length > 0 ? first.instancePath : '/';
+    return `${where} ${first?.message ?? 'is invalid'}`;
   }
+  return null;
+}
 
-  if (report.schemaVersion === 2) {
-    // docs/report.schema.json is the single source of truth for v2. The legacy
-    // checker is only a fallback when the schema could not be compiled.
-    if (validateV2 === null) return validateV1(report);
-    if (!validateV2(report)) {
-      const first = validateV2.errors?.[0];
-      const where = first?.instancePath && first.instancePath.length > 0 ? first.instancePath : '/';
-      return `schema: ${where} ${first?.message ?? 'is invalid'}`;
+/** Reads the multipart body like the backend: a `report` part and an optional `screenshot`. */
+async function readParts(req, raw) {
+  const contentType = req.headers['content-type'] ?? '';
+  if (!contentType.toLowerCase().startsWith('multipart/form-data')) {
+    return { status: 400, code: 'invalid_request', message: 'the body must be multipart/form-data' };
+  }
+  let form;
+  try {
+    form = await new Request('http://receiver.local/', {
+      method: 'POST',
+      headers: { 'content-type': contentType },
+      body: raw,
+    }).formData();
+  } catch {
+    return { status: 400, code: 'invalid_request', message: 'the multipart body could not be read' };
+  }
+  const part = form.get('report');
+  if (part === null) return { status: 400, code: 'invalid_request', message: 'the report part is missing' };
+  let report;
+  try {
+    report = JSON.parse(typeof part === 'string' ? part : await part.text());
+  } catch {
+    return { status: 400, code: 'invalid_report', message: 'the report part is not valid JSON' };
+  }
+  const shot = form.get('screenshot');
+  let screenshot = null;
+  if (shot !== null && typeof shot !== 'string') {
+    if (!ALLOWED_SCREENSHOT_MIME.has(shot.type)) {
+      return { status: 415, code: 'unsupported_media_type', message: 'the screenshot must be JPEG or PNG' };
     }
-    logUnknownFields(report);
-    return null;
+    const bytes = Buffer.from(await shot.arrayBuffer());
+    screenshot = { mimeType: shot.type, sizeBytes: bytes.length, dataBase64: bytes.toString('base64') };
   }
-
-  return `schemaVersion must be 1 or 2 (got ${JSON.stringify(report.schemaVersion)})`;
+  return { report, screenshot };
 }
 
 async function handleIngest(req, res) {
@@ -322,16 +201,16 @@ async function handleIngest(req, res) {
     return;
   }
   if (mode === 'fail500') {
-    sendJson(res, 500, { message: 'simulated server error' });
+    sendJson(res, 500, { code: 'unavailable', message: 'simulated server error' });
     return;
   }
   if (mode === 'fail413') {
-    sendJson(res, 413, { message: 'payload too large (simulated)' });
+    sendJson(res, 413, { code: 'too_large', message: 'payload too large (simulated)' });
     return;
   }
   if (mode === 'rateLimited') {
     res.setHeader('Retry-After', '1');
-    sendJson(res, 429, { message: 'rate limited (simulated)' });
+    sendJson(res, 429, { code: 'rate_limited', message: 'rate limited (simulated)' });
     return;
   }
   if (mode === 'slow') {
@@ -340,43 +219,48 @@ async function handleIngest(req, res) {
 
   let raw;
   try {
+    req.rawBody = true;
     raw = await readBody(req);
   } catch (error) {
     if (error && error.code === 413) {
-      sendJson(res, 413, { message: 'payload too large' });
+      sendJson(res, 413, { code: 'too_large', message: 'payload too large' });
       return;
     }
-    sendJson(res, 400, { message: 'could not read request body' });
+    sendJson(res, 400, { code: 'invalid_request', message: 'could not read request body' });
     return;
   }
 
-  let parsed;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    sendJson(res, 400, { message: 'body must be valid JSON' });
+  const parts = await readParts(req, raw);
+  if (parts.status !== undefined) {
+    sendJson(res, parts.status, { code: parts.code, message: parts.message });
     return;
   }
 
-  const validationError = validateReport(parsed);
+  const validationError = validateReport(parts.report);
   if (validationError) {
-    sendJson(res, 400, { message: validationError });
+    sendJson(res, 400, { code: 'invalid_report', message: validationError });
     return;
   }
 
-  // Idempotency: duplicate reportId returns the same result without storing twice.
-  if (reports.has(parsed.reportId)) {
-    sendJson(res, 201, { id: parsed.reportId });
+  const id = parts.report.id.toLowerCase();
+  // Idempotency: the same report ID is stored once and answered the same way.
+  if (reports.has(id)) {
+    sendJson(res, 202, { id, status: 'accepted' });
     return;
   }
 
   if (reports.size >= MAX_REPORTS) {
-    sendJson(res, 429, { message: 'too many stored reports (mock limit)' });
+    sendJson(res, 429, { code: 'rate_limited', message: 'too many stored reports (mock limit)' });
     return;
   }
 
-  reports.set(parsed.reportId, parsed);
-  sendJson(res, 201, { id: parsed.reportId });
+  const authorization = req.headers.authorization;
+  reports.set(id, {
+    ...parts.report,
+    screenshot: parts.screenshot,
+    received: { authorization: typeof authorization === 'string' ? authorization : null },
+  });
+  sendJson(res, 202, { id, status: 'accepted' });
 }
 
 // --- /__viewer: a self-contained, read-only HTML view of stored reports -----
@@ -391,22 +275,18 @@ function escapeHtml(value) {
   );
 }
 
-function presentType(type) {
-  const labels = {
-    manual: 'Manual report',
-    manual_with_error: 'Manual report with error',
-    automatic_error: 'Automatic error',
-    captured_exception: 'Captured exception',
-    captured_message: 'Captured message',
-  };
-  return typeof type === 'string' && type in labels ? labels[type] : `Report (${String(type)})`;
+function presentTrigger(report) {
+  const labels = { manual: 'Manual report', non_fatal: 'Non-fatal error', crash: 'Crash' };
+  const label = labels[report?.trigger] ?? `Report (${String(report?.trigger)})`;
+  return report?.auto_submitted ? `${label}, sent automatically` : label;
 }
 
 function renderReportSection(report) {
-  const error = report?.error;
-  const context = report?.context ?? {};
+  const crash = report?.crash;
+  const device = report?.device ?? {};
   const breadcrumbs = Array.isArray(report?.breadcrumbs) ? report.breadcrumbs : [];
-  const network = Array.isArray(report?.networkFailures) ? report.networkFailures : [];
+  const logs = Array.isArray(report?.logs) ? report.logs : [];
+  const network = Array.isArray(report?.network_requests) ? report.network_requests : [];
   const screenshot = report?.screenshot;
 
   const kv = (rows) =>
@@ -417,23 +297,23 @@ function renderReportSection(report) {
       )
       .join('')}</dl>`;
 
-  const crumbs =
-    breadcrumbs.length === 0
-      ? '<p class="absent">No breadcrumbs.</p>'
-      : `<ol class="crumbs">${breadcrumbs
+  const list = (items, empty) =>
+    items.length === 0
+      ? `<p class="absent">${empty}</p>`
+      : `<ol class="crumbs">${items
           .map(
-            (crumb) =>
-              `<li><span class="cat">${escapeHtml(crumb?.category ?? '?')}</span> ${escapeHtml(crumb?.message ?? '')}</li>`,
+            (item) =>
+              `<li><span class="cat">${escapeHtml(item?.kind ?? item?.level ?? '?')}</span> ${escapeHtml(item?.message ?? '')}</li>`,
           )
           .join('')}</ol>`;
 
   const net =
     network.length === 0
-      ? '<p class="absent">No network failures.</p>'
-      : `<table class="net"><thead><tr><th>Method</th><th>URL</th><th>Status</th><th>ms</th><th>Category</th></tr></thead><tbody>${network
+      ? '<p class="absent">No network requests.</p>'
+      : `<table class="net"><thead><tr><th>Method</th><th>URL</th><th>Status</th><th>ms</th></tr></thead><tbody>${network
           .map(
-            (failure) =>
-              `<tr><td>${escapeHtml(failure?.method ?? '')}</td><td class="mono">${escapeHtml(failure?.url ?? '')}</td><td>${escapeHtml(failure?.status ?? '—')}</td><td>${escapeHtml(failure?.durationMs ?? '—')}</td><td>${escapeHtml(failure?.category ?? '')}</td></tr>`,
+            (request) =>
+              `<tr><td>${escapeHtml(request?.method ?? '')}</td><td class="mono">${escapeHtml(request?.url ?? '')}</td><td>${escapeHtml(request?.status_code ?? '—')}</td><td>${escapeHtml(request?.duration_ms ?? '—')}</td></tr>`,
           )
           .join('')}</tbody></table>`;
 
@@ -441,40 +321,41 @@ function renderReportSection(report) {
     typeof screenshot !== 'object' || screenshot === null
       ? '<p class="absent">No screenshot attached.</p>'
       : kv([
-          ['Name', screenshot.name],
           ['MIME type', screenshot.mimeType],
           ['Size', `${screenshot.sizeBytes ?? 0} bytes`],
-          ['Inline base64', screenshot.dataBase64 === undefined ? 'stripped' : 'present'],
+          ['Data', screenshot.dataBase64 === undefined ? 'stripped' : 'present'],
         ]);
 
   return `
   <article class="report">
-    <header><span class="badge">${escapeHtml(presentType(report?.type))}</span> <strong>${escapeHtml(report?.reportId ?? '(no id)')}</strong> <span class="absent">${escapeHtml(report?.context?.timestamp ?? '')}</span></header>
+    <header><span class="badge">${escapeHtml(presentTrigger(report))}</span> <strong>${escapeHtml(report?.id ?? '(no id)')}</strong> <span class="absent">${escapeHtml(report?.occurred_at ?? '')}</span></header>
     <h3>Description</h3>
-    <p>${report?.description ? escapeHtml(report.description) : '<span class="absent">(no description)</span>'}</p>
+    <p>${report?.user_input?.description ? escapeHtml(report.user_input.description) : '<span class="absent">(no description)</span>'}</p>
     <h3>Error</h3>
     ${
-      error === null || error === undefined
+      crash === null || crash === undefined
         ? '<p class="absent">No error attached.</p>'
         : kv([
-            ['Type', error.type],
-            ['Message', error.message],
-            ['Fingerprint', error.fingerprint],
-            ['Occurrences', error.occurrences],
-          ]) + (error.stack ? `<pre class="stack">${escapeHtml(error.stack)}</pre>` : '')
+            ['Type', crash.type],
+            ['Reason', crash.reason],
+          ]) + `<pre class="stack">${escapeHtml((crash.stack_trace ?? []).join('\n'))}</pre>`
     }
     <h3>Context</h3>
     ${kv([
-      ['URL', context.url],
-      ['Browser', context.browser ? `${context.browser.name ?? ''} ${context.browser.version ?? ''}`.trim() : undefined],
-      ['Platform', context.platform],
-      ['Viewport', context.viewport ? `${context.viewport.width} × ${context.viewport.height}` : undefined],
-      ['App version', context.application?.version],
-      ['Environment', context.application?.environment],
+      ['Browser', device.model],
+      ['Platform', device.os_name],
+      ['Locale', device.locale],
+      ['Orientation', device.orientation],
+      ['App version', report?.release?.version],
+      ['Environment', report?.environment],
+      ['Installation', report?.installation_id],
+      ['SDK key', report?.received?.authorization ? 'sent' : 'none'],
     ])}
     <h3>Breadcrumbs (${breadcrumbs.length})</h3>
-    ${crumbs}
-    <h3>Network failures (${network.length})</h3>
+    ${list(breadcrumbs, 'No breadcrumbs.')}
+    <h3>Logs (${logs.length})</h3>
+    ${list(logs, 'No logs.')}
+    <h3>Network requests (${network.length})</h3>
     ${net}
     <h3>Screenshot</h3>
     ${screenshotBlock}
@@ -551,7 +432,7 @@ const server = http.createServer((req, res) => {
     const typeFilter = url.searchParams.get('type');
     let stored = Array.from(reports.values());
     if (typeFilter !== null) {
-      stored = stored.filter((report) => report.type === typeFilter);
+      stored = stored.filter((report) => report.trigger === typeFilter);
     }
     stored = stored.map((report) => (full ? report : redactScreenshot(report)));
     sendJson(res, 200, { count: stored.length, reports: stored });
@@ -559,23 +440,17 @@ const server = http.createServer((req, res) => {
   }
 
   if (method === 'GET' && pathname === '/__stats') {
-    const byType = {};
-    const byFingerprint = {};
+    const byTrigger = {};
     for (const report of reports.values()) {
-      const type = typeof report.type === 'string' ? report.type : `v${report.schemaVersion ?? '?'}`;
-      byType[type] = (byType[type] ?? 0) + 1;
-      const fingerprint = report?.error?.fingerprint;
-      if (typeof fingerprint === 'string') {
-        byFingerprint[fingerprint] = (byFingerprint[fingerprint] ?? 0) + 1;
-      }
+      const trigger = typeof report.trigger === 'string' ? report.trigger : '?';
+      byTrigger[trigger] = (byTrigger[trigger] ?? 0) + 1;
     }
     sendJson(res, 200, {
       mode,
       preflightCount,
       requestCount,
       storedCount: reports.size,
-      byType,
-      byFingerprint,
+      byTrigger,
     });
     return;
   }

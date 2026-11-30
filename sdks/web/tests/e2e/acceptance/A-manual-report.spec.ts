@@ -4,7 +4,9 @@
  */
 import { expect, test } from '@playwright/test';
 import {
+  description,
   getReports,
+  pageUrl,
   openForm,
   pngBuffer,
   resetReceiver,
@@ -37,17 +39,17 @@ test('A: a manual report with a screenshot is stored exactly once', async ({ pag
   expect(reports).toHaveLength(1);
   const report = reports[0]!;
 
-  expect(report.schemaVersion).toBe(2);
-  expect(report.type).toBe('manual');
-  expect(report.trigger).toBe('form');
-  expect(report.description).toBe('The export button does nothing');
-  expect(report.error).toBeNull();
-  expect(report.reportId).toMatch(/^[0-9a-f-]{36}$/i);
-  expect(report.context.url).toContain('localhost:5173');
-  expect(report.context.timestamp).toBeTruthy();
+  expect(report.schema_version).toBe(1);
+  expect(report.trigger).toBe('manual');
+  expect(report.consent).toBe('given');
+  expect(report.auto_submitted).toBe(false);
+  expect(description(report)).toBe('The export button does nothing');
+  expect(report.crash).toBeUndefined();
+  expect(report.id).toMatch(/^[0-9a-f-]{36}$/i);
+  expect(pageUrl(report)).toContain('localhost:5173');
+  expect(report.occurred_at).toBeTruthy();
 
   expect(report.screenshot).toMatchObject({
-    name: 'shot.png',
     mimeType: 'image/png',
     sizeBytes: pngBuffer().length,
   });
@@ -63,7 +65,7 @@ test('A: a manual report without a screenshot is still accepted', async ({ page,
   const reports = await getReports(request);
   expect(reports).toHaveLength(1);
   expect(reports[0]!.screenshot).toBeNull();
-  expect(reports[0]!.description).toBe('No screenshot, just words');
+  expect(description(reports[0]!)).toBe('No screenshot, just words');
 });
 
 test('A: two manual reports are never deduplicated', async ({ page, request }) => {
@@ -76,8 +78,8 @@ test('A: two manual reports are never deduplicated', async ({ page, request }) =
 
   const reports = await getReports(request);
   expect(reports).toHaveLength(2);
-  expect(reports.every((report) => report.type === 'manual')).toBe(true);
-  expect(reports[0]!.reportId).not.toBe(reports[1]!.reportId);
+  expect(reports.every((report) => report.trigger === 'manual' && report.crash === undefined)).toBe(true);
+  expect(reports[0]!.id).not.toBe(reports[1]!.id);
 });
 
 test('A: cancelling discards the description and sends nothing', async ({ page, request }) => {
