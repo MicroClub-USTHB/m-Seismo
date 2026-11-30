@@ -136,12 +136,12 @@ func (s *Source) Check(ctx context.Context) error {
 // q.At.
 func (s *Source) Find(ctx context.Context, q crash.Query) (crash.Crash, error) {
 	if q.InstallationID == "" {
-		return crash.Crash{}, crash.ErrNotFound
+		return crash.Crash{}, crash.ErrNoSource
 	}
 
 	conn, err := s.store.Get(ctx, q.ProjectID)
 	if errors.Is(err, ErrNotConnected) {
-		return crash.Crash{}, crash.ErrNotFound
+		return crash.Crash{}, crash.ErrNoSource
 	}
 	if err != nil {
 		return crash.Crash{}, err

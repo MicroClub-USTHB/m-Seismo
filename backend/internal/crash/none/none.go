@@ -16,7 +16,7 @@ var _ crash.Source = Source{}
 // Check always succeeds: there is nothing to read.
 func (Source) Check(context.Context) error { return nil }
 
-// Find always returns crash.ErrNotFound.
+// Find always returns crash.ErrNoSource.
 func (Source) Find(context.Context, crash.Query) (crash.Crash, error) {
-	return crash.Crash{}, crash.ErrNotFound
+	return crash.Crash{}, crash.ErrNoSource
 }
