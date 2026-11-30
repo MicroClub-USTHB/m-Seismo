@@ -67,9 +67,10 @@ From `sdks/web/`:
 | E2E (one project) | `npx playwright test --project=chromium` |
 | E2E (chromium+firefox) | `npm run test:e2e:local` |
 | E2E (all) | `npm run test:e2e` |
+| Against the real backend (Docker) | `make web-e2e-backend`, from the repository root |
 
 Open Playwright report with `npx playwright show-report`.  
-The e2e suites use the mock receiver, which can play outages (`503`, `429`, timeouts) on demand.
+The e2e suites use the mock receiver, which can play outages (`503`, `429`, timeouts) on demand. `tests/backend` runs the SDK against the real backend started with Docker, to check that both agree on the format, the key and CORS.
 
 ## Main components
 
