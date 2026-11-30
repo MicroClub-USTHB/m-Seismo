@@ -19,6 +19,7 @@ import { installRejectionCollector } from '../collectors/rejectionCollector';
 import { installNavigationCollector } from '../collectors/navigationCollector';
 import { installInteractionCollector } from '../collectors/interactionCollector';
 import { instrumentFetch } from '../network/instrumentFetch';
+import { flushOutbox } from '../transport/sendReport';
 import {
   activateDiagnostics,
   deactivateDiagnostics,
@@ -130,6 +131,15 @@ function setupDom(): void {
       ),
     );
   }
+
+  // Reports kept while offline go out on load and when the network is back.
+  const flush = (): void => {
+    const current = getConfig();
+    if (current !== null) void flushOutbox(current);
+  };
+  window.addEventListener('online', flush);
+  next.add(() => window.removeEventListener('online', flush));
+  flush();
 }
 
 /**
