@@ -2,8 +2,7 @@
  * Report builder — assembly only.
  *
  * The builder takes an already-collected {@link ReportContext} and the user's
- * input and assembles a {@link ReportPayload} matching the **ASSUMED** draft
- * contract in `docs/backend-contract.md`. It performs NO context collection: the
+ * input and assembles a {@link ReportPayload}. It performs NO context collection: the
  * submit flow calls `getContext()` first and passes the result in. This keeps
  * collection, assembly and transport separate.
  *

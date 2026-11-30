@@ -4,6 +4,7 @@
  */
 import { expect, test } from '@playwright/test';
 import {
+  description,
   getReports,
   openForm,
   resetReceiver,
@@ -35,23 +36,18 @@ test('C: a silent failure is reported with the clicks that led to it', async ({
   expect(reports).toHaveLength(1);
   const report = reports[0]!;
 
-  expect(report.type).toBe('manual');
-  expect(report.error).toBeNull();
-  expect(report.description).toBe('I clicked Save and nothing happened');
+  expect(report.trigger).toBe('manual');
+  expect(report.crash).toBeUndefined();
+  expect(description(report)).toBe('I clicked Save and nothing happened');
 
-  const interactions = report.breadcrumbs.filter((crumb) => crumb.category === 'interaction');
-  const testIds = interactions.map((crumb) => {
-    const target = crumb.data?.['target'] as { testId?: string } | undefined;
-    return target?.testId;
-  });
-  expect(testIds).toContain('bc-click');
-  expect(testIds).toContain('silent-save');
+  const taps = (report.breadcrumbs ?? []).filter((crumb) => crumb.kind === 'tap').map((crumb) => crumb.message);
+  expect(taps.some((message) => message.includes('data-testid="bc-click"'))).toBe(true);
+  expect(taps.some((message) => message.includes('data-testid="silent-save"'))).toBe(true);
 
   // Breadcrumbs are ordered oldest → newest and each has the minimum shape.
-  for (const crumb of report.breadcrumbs) {
-    expect(typeof crumb.message).toBe('string');
+  for (const crumb of report.breadcrumbs ?? []) {
     expect(crumb.message.length).toBeGreaterThan(0);
-    expect(typeof crumb.category).toBe('string');
+    expect(['navigation', 'tap', 'network', 'lifecycle', 'custom']).toContain(crumb.kind);
   }
 });
 
@@ -68,10 +64,9 @@ test('C: a failing request before the report is captured as a network failure', 
   await waitForFormClosed(page);
 
   const report = (await getReports(request))[0]!;
-  expect(report.type).toBe('manual');
-  expect(report.error).toBeNull();
-  expect(report.networkFailures.length).toBeGreaterThan(0);
-  expect(report.networkFailures.some((failure) => failure.status === 500)).toBe(true);
+  expect(report.trigger).toBe('manual');
+  expect(report.crash).toBeUndefined();
+  expect(report.network_requests?.some((failure) => failure.status_code === 500)).toBe(true);
 });
 
 test('C: interactions with the SDK’s own UI are never breadcrumbed', async ({

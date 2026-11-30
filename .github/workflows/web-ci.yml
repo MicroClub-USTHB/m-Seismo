@@ -1,0 +1,48 @@
+name: Web SDK CI
+
+on:
+  push:
+    branches: [main, dev]
+    paths: ["sdks/web/**", "spec/**", "backend/**", "deploy/compose.dev.yml", "Makefile", ".github/workflows/web-ci.yml"]
+  pull_request:
+    paths: ["sdks/web/**", "spec/**", "backend/**", "deploy/compose.dev.yml", "Makefile", ".github/workflows/web-ci.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    name: typecheck and unit tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sdks/web
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: sdks/web/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run test:coverage
+      - run: npm run build
+
+  backend:
+    # The SDK in real browsers against the real backend, started with
+    # Docker: catches any drift between the SDK and the backend.
+    name: against the real backend
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: sdks/web/package-lock.json
+      - run: npm ci
+        working-directory: sdks/web
+      - run: npx playwright install --with-deps chromium webkit
+        working-directory: sdks/web
+      - run: make web-e2e-backend

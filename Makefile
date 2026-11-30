@@ -3,7 +3,7 @@
         agent-build agent-test agent-fmt agent-fmt-check backend-lint agent-lint \
         test-integration agent-integration db-up db-down db-status sqlc-generate \
         dev-up dev-down dev-reset dev-logs server-up server-down server-reset server-logs \
-        api-test api-test-fresh flutter-check flutter-pigeon
+        api-test api-test-fresh web-e2e-backend flutter-check flutter-pigeon
 
 COMPOSE_DEV := docker compose -f deploy/compose.dev.yml
 COMPOSE_SERVER := $(COMPOSE_DEV) -f deploy/compose.server.yml
@@ -53,6 +53,17 @@ api-test:
 
 api-test-fresh:
 	bash backend/scripts/api/all.sh --fresh
+
+# The web SDK in real browsers against the real backend: a throwaway stack
+# (its own project name, ports and volumes), the tests, then the stack is
+# removed. Needs Docker and `npm ci` in sdks/web.
+WEB_E2E_COMPOSE := docker compose -p m-seismo-web-e2e -f deploy/compose.dev.yml
+WEB_E2E_ENV := BACKEND_PORT=18080 POSTGRES_PORT=15432 COORDINATOR_PORT=19443 SEISMO_WORKER_ENABLED=false
+
+web-e2e-backend:
+	$(WEB_E2E_ENV) $(WEB_E2E_COMPOSE) up --build -d --wait || { $(WEB_E2E_ENV) $(WEB_E2E_COMPOSE) logs; $(WEB_E2E_ENV) $(WEB_E2E_COMPOSE) down -v; exit 1; }
+	cd sdks/web && BACKEND_URL=http://localhost:18080 npm run test:e2e:backend; status=$$?; \
+	  cd ../.. && $(WEB_E2E_ENV) $(WEB_E2E_COMPOSE) down -v; exit $$status
 
 db-up:
 	cd backend && $(MAKE) db-up

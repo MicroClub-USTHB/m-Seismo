@@ -130,3 +130,11 @@ SELECT * FROM report_deliveries
 WHERE report_id = ANY(sqlc.arg('report_ids')::uuid[])
 ORDER BY created_at ASC;
 
+
+-- name: ListReportIssues :many
+-- The issues a report was delivered to, opened for it or grouped into.
+SELECT i.*
+FROM report_deliveries d
+JOIN issues i ON i.id = d.issue_id
+WHERE d.report_id = $1
+ORDER BY d.created_at;

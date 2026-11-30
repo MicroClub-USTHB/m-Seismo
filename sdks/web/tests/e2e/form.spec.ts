@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { pageUrl } from './wire';
 
 const RECEIVER = 'http://localhost:4010';
 const ENDPOINT = `${RECEIVER}/api/reports`;
@@ -72,10 +73,10 @@ test('E: a valid report is stored and the form closes', async ({
   const stored = await (await request.get(`${RECEIVER}/__reports`)).json();
   expect(stored.count).toBe(1);
   const report = stored.reports[0];
-  expect(report.description).toBe('The export button does nothing');
-  expect(report.error).toBeNull();
+  expect(report.user_input.description).toBe('The export button does nothing');
+  expect(report.crash).toBeUndefined();
   expect(report.screenshot).toBeNull();
-  expect(report.context.url).toContain('localhost:5173');
+  expect(pageUrl(report)).toContain('localhost:5173');
 });
 
 test('F: a picked screenshot is attached and stored', async ({ page, request }) => {
@@ -97,7 +98,6 @@ test('F: a picked screenshot is attached and stored', async ({ page, request }) 
   expect(stored.count).toBe(1);
   const screenshot = stored.reports[0].screenshot;
   expect(screenshot.mimeType).toBe('image/png');
-  expect(screenshot.name).toBe('shot.png');
   expect(screenshot.sizeBytes).toBe(4);
   expect(screenshot.dataBase64Length).toBeGreaterThan(0);
 
@@ -106,7 +106,7 @@ test('F: a picked screenshot is attached and stored', async ({ page, request }) 
   expect(full.reports[0].screenshot.dataBase64.length).toBeGreaterThan(0);
 });
 
-test('G: a failure keeps the form open and retry reuses the reportId', async ({
+test('G: a failure keeps the form open and retry reuses the report ID', async ({
   page,
   request,
 }) => {
@@ -182,7 +182,7 @@ test('K: a slow-but-successful server still stores the report', async ({
 
   const stored = await (await request.get(`${RECEIVER}/__reports`)).json();
   expect(stored.count).toBe(1);
-  expect(stored.reports[0].description).toBe('slow but fine');
+  expect(stored.reports[0].user_input.description).toBe('slow but fine');
 });
 
 test('L: a server slower than the timeout fails with kind=timeout and stays open', async ({

@@ -200,8 +200,8 @@ const e25Scenario: LabScenario = {
   mode: 'assisted',
   expected: 'DETECTED_AUTO',
   notes:
-    'A valid screenshot is attached and stored with name/mime/size; a wrong-type or oversize file is rejected inline; no file means no screenshot; reopening clears the previous pick. ' +
-    'The data is inlined base64 (the documented ASSUMED contract). There is no explicit Remove control and no sensitivity notice (recorded as findings).',
+    'A valid screenshot is attached and stored with its type and size; a wrong-type or oversize file is rejected inline; no file means no screenshot; reopening clears the previous pick. ' +
+    'The image is sent as the screenshot part of the report. There is no explicit Remove control and no sensitivity notice (recorded as findings).',
   manualSteps: [
     'Run E25 and confirm a small image attaches and is sent with the report.',
     'Use the real file picker to repeat the wrong-type and oversize rejections if desired.',
@@ -247,7 +247,8 @@ const e25Scenario: LabScenario = {
   async verify(): Promise<Verdict> {
     const shot = e25['screenshot'] as { name?: string; mimeType?: string; sizeBytes?: number } | null;
     const checks: Record<string, boolean> = {
-      attached: shot?.name === 'lab.png' && shot?.mimeType === 'image/png' && (shot?.sizeBytes ?? 0) > 0,
+      // The file name is not sent: only the image goes to the backend.
+      attached: shot?.mimeType === 'image/png' && (shot?.sizeBytes ?? 0) > 0,
       wrongTypeRejected: String(e25['wrongTypeMessage']).includes('PNG, JPEG, or WebP'),
       oversizeRejected: String(e25['oversizeMessage']).includes('smaller'),
       noneMeansNull: e25['noScreenshot'] === null,

@@ -8,7 +8,9 @@
 import { expect, test } from '@playwright/test';
 import { FAKE_SECRETS } from '../../../test-app/src/lab/fixtures/secrets';
 import {
+  description,
   getReports,
+  pageUrl,
   openForm,
   RECEIVER,
   resetReceiver,
@@ -45,14 +47,15 @@ test('D: URL query secrets are redacted in context and network failures', async 
   const report = (await getReports(request))[0]!;
 
   // The URL keeps the non-sensitive parameters but hides sensitive ones.
-  expect(report.context.url).toBeDefined();
-  expect(report.context.url).not.toContain('fake-secret-123');
-  expect(report.context.url).toContain('token=');
-  expect(report.context.url).toContain('utm_source=docs');
+  const url = pageUrl(report);
+  expect(url).toBeDefined();
+  expect(url).not.toContain('fake-secret-123');
+  expect(url).toContain('token=');
+  expect(url).toContain('utm_source=docs');
 
   // Network failures are recorded with sanitized URLs only.
-  expect(report.networkFailures.length).toBeGreaterThan(0);
-  for (const failure of report.networkFailures) {
+  expect(report.network_requests?.length).toBeGreaterThan(0);
+  for (const failure of report.network_requests ?? []) {
     expect(failure.url).not.toContain('fake-secret-123');
     expect(failure.url).not.toContain('abcd1234efgh5678ijkl9012mnop3456');
     expect(failure.url).toContain('[REDACTED]');
@@ -77,22 +80,23 @@ test('D: a known token shape in an error message is scrubbed', async ({ page, re
   await waitForFormClosed(page);
 
   const report = (await getReports(request))[0]!;
-  expect(report.type).toBe('manual_with_error');
-  expect(report.error?.message).not.toContain(FAKE_SECRETS.longToken);
+  expect(report.crash).toBeDefined();
+  expect(report.crash?.reason).not.toContain(FAKE_SECRETS.longToken);
   expect(JSON.stringify(report)).not.toContain(FAKE_SECRETS.longToken);
 });
 
-test.fail(
-  'D: KNOWN GAP (Phase 6) — a JWT in the free-text description is sent verbatim',
+test(
+  'D: a JWT and an email in the free-text description are redacted',
   async ({ page, request }) => {
     await openForm(page);
-    await submitDescription(page, `our token is ${FAKE_SECRETS.jwt} and it leaked`);
+    await submitDescription(page, `our token is ${FAKE_SECRETS.jwt} and it leaked, mail me at jane@example.com`);
     await waitForSuccess(page);
     await waitForFormClosed(page);
 
     const report = (await getReports(request))[0]!;
-    expect(report.description).toContain('our token is');
+    expect(description(report)).toContain('our token is');
     expect(JSON.stringify(report)).not.toContain(FAKE_SECRETS.jwt);
+    expect(JSON.stringify(report)).not.toContain('jane@example.com');
   },
 );
 

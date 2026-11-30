@@ -112,7 +112,7 @@ const e15Scenario: LabScenario = {
   expected: 'KNOWN_GAP',
   notes:
     'Plants fake secrets in description, error message, captureException context, URL query, Authorization header, request body, cookie and localStorage. ' +
-    'The BASELINE scrubber only targets some shapes and never scrubs the user description — Phase 6 must handle the rest. A leak is never reported as pass.',
+    'The scrubber targets known shapes (tokens, JWTs, key=value secrets, emails, phone and card numbers), in the description too; prose secrets still get through. A leak is never reported as pass.',
   config: { reporting: { autoReport: 'off', sendCapturedExceptions: true } },
   async run(ctx) {
     history.replaceState(null, '', `${location.pathname}?token=${FAKE_SECRETS.longToken}&page=1`);
@@ -161,7 +161,7 @@ const e15Scenario: LabScenario = {
 
     const problemFound = leaked.length > 0 || unscrubbedLeaks.length > 0;
     const observed = problemFound
-      ? `baseline scrubber leaves secrets exposed: ${[...new Set([...leaked, ...unscrubbedLeaks])].length} value(s); description is never scrubbed (Phase 6)`
+      ? `baseline scrubber leaves secrets exposed: ${[...new Set([...leaked, ...unscrubbedLeaks])].length} value(s)`
       : 'no planted secret appeared in the stored reports';
     return info(observed, { leaked: [...new Set([...leaked, ...unscrubbedLeaks])], vectors });
   },

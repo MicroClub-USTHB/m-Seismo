@@ -88,9 +88,16 @@ func TestCrashlyticsMissingCrashOrOutageDoesNotBlockTheIssue(t *testing.T) {
 	}
 	report := &ingest.Report{InstallationID: "0b7c1f6e-2d7a-4c5e-9a43-1d2f3e4a5b6c", OccurredAt: time.Now().UTC().Format(time.RFC3339Nano)}
 
+	// Crashlytics was searched but doesn't have the crash yet.
 	s.crashes = &fakeSource{}
+	if ev, err := s.ForReport(ctx, app, report); ev != nil || !errors.Is(err, ErrCrashPending) {
+		t.Fatalf("no crash yet: %+v %v, want ErrCrashPending", ev, err)
+	}
+
+	// Nowhere to look: nothing to wait for either.
+	s.crashes = &fakeSource{err: crash.ErrNoSource}
 	if ev, err := s.ForReport(ctx, app, report); ev != nil || err != nil {
-		t.Fatalf("no crash: %+v %v", ev, err)
+		t.Fatalf("no source: %+v %v", ev, err)
 	}
 
 	s.crashes = &fakeSource{err: errors.New("crashlytics down")}

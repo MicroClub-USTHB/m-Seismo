@@ -7,6 +7,7 @@
  */
 import { expect, test } from '@playwright/test';
 import {
+  description,
   getReports,
   openForm,
   pngBuffer,
@@ -52,15 +53,11 @@ test('H: the full journey works in this browser without page errors', async ({
   expect(reports).toHaveLength(1);
   const report = reports[0]!;
 
-  expect(report.description).toBe(`compat run on ${browserName}`);
+  expect(description(report)).toBe(`compat run on ${browserName}`);
 
   // The SDK reports the real browser and a sane viewport.
-  expect(report.context.browser?.name).toBeTruthy();
-  expect(report.context.browser?.name?.toLowerCase()).toContain(
-    BROWSER_TOKEN[browserName] ?? browserName,
-  );
-  expect(report.context.viewport?.width).toBeGreaterThan(0);
-  expect(report.context.viewport?.height).toBeGreaterThan(0);
+  expect(report.device.model.toLowerCase()).toContain(BROWSER_TOKEN[browserName] ?? browserName);
+  expect(['portrait', 'landscape']).toContain(report.device.orientation);
 
   // The page must not have thrown anything unexpected during the journey.
   expect(pageErrors).toEqual([]);

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -180,5 +181,48 @@ func TestAppRoutesSurviveAnAddOnPackage(t *testing.T) {
 		if rec.Code != http.StatusOK || rec.Body.String() != tt.want {
 			t.Errorf("%s %s: status %d, body %q; want 200 %q", tt.method, tt.path, rec.Code, rec.Body.String(), tt.want)
 		}
+	}
+}
+
+type reportRoutes struct{}
+
+func (reportRoutes) Mount(r chi.Router) {
+	r.Post("/reports", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusAccepted) })
+	r.Get("/apps", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+}
+
+// The web SDK runs on the customer's site, so its preflight comes from any
+// origin; the rest of the API stays limited to the dashboard.
+func TestCORSAllowsReportsFromAnyOrigin(t *testing.T) {
+	h := NewRouter(routerParams{Routes: []Routes{reportRoutes{}}}, &config.Config{Server: config.ServerConfig{FrontendURL: "https://dash.example"}})
+
+	tests := []struct {
+		name, path, origin string
+		allowed            bool
+	}{
+		{"reports from a customer site", ReportsPath, "https://shop.example", true},
+		{"reports from the dashboard", ReportsPath, "https://dash.example", true},
+		{"API from the dashboard", "/api/v1/apps", "https://dash.example", true},
+		{"API from another site", "/api/v1/apps", "https://shop.example", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodOptions, tt.path, nil)
+			req.Header.Set("Origin", tt.origin)
+			req.Header.Set("Access-Control-Request-Method", http.MethodPost)
+			req.Header.Set("Access-Control-Request-Headers", "authorization")
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			got := rec.Header().Get("Access-Control-Allow-Origin")
+			if tt.allowed && got != tt.origin {
+				t.Fatalf("Access-Control-Allow-Origin = %q, want %q", got, tt.origin)
+			}
+			if !tt.allowed && got != "" {
+				t.Fatalf("Access-Control-Allow-Origin = %q, want none", got)
+			}
+			if tt.allowed && !strings.Contains(strings.ToLower(rec.Header().Get("Access-Control-Allow-Headers")), "authorization") {
+				t.Fatalf("Access-Control-Allow-Headers = %q, want authorization", rec.Header().Get("Access-Control-Allow-Headers"))
+			}
+		})
 	}
 }

@@ -16,11 +16,17 @@ package crash
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 )
 
 // ErrNotFound is returned by Find when no crash matches the query.
 var ErrNotFound = errors.New("crash: no matching crash")
+
+// ErrNoSource is returned by Find when the project has nowhere to look,
+// e.g. no Crashlytics connection. It is also an ErrNotFound; unlike a plain
+// ErrNotFound, looking again later won't find anything.
+var ErrNoSource = fmt.Errorf("%w: no crash source for this project", ErrNotFound)
 
 // Query describes the crash to look for: same installation, close in time.
 type Query struct {

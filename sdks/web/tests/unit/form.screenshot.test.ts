@@ -90,6 +90,6 @@ describe('fileToAttachment', () => {
   });
 
   it('only lists the three supported media types', () => {
-    expect([...ALLOWED_SCREENSHOT_MIME]).toEqual(['image/png', 'image/jpeg', 'image/webp']);
+    expect([...ALLOWED_SCREENSHOT_MIME]).toEqual(['image/png', 'image/jpeg']);
   });
 });
