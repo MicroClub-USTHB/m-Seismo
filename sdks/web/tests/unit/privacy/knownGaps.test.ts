@@ -90,7 +90,7 @@ describe('KNOWN GAPS (Phase 6 must handle)', () => {
     expect(out).not.toContain('correct-horse-battery-staple');
   });
 
-  it.fails('scrubs the user-written description', () => {
+  it('scrubs the user-written description', () => {
     const report = reportWith(`my api_key=${FAKE_SECRETS.longToken}`, 'ok');
     const scrubbed = sanitize(report);
     expect(scrubbed.description).not.toContain(FAKE_SECRETS.longToken);
@@ -111,7 +111,7 @@ describe('KNOWN GAPS (Phase 6 must handle)', () => {
     expect(scrubText(`key is ${token}`)).not.toContain(token);
   });
 
-  it.fails('redacts personal data (an email address) from a breadcrumb message', () => {
+  it('redacts personal data (an email address) from a breadcrumb message', () => {
     const out = scrubText('reported by jane.doe@example.com');
     expect(out).not.toContain('jane.doe@example.com');
   });
