@@ -438,6 +438,47 @@ func (q *Queries) ListReportDeliveryProjects(ctx context.Context, reportID uuid.
 	return items, nil
 }
 
+const listReportIssues = `-- name: ListReportIssues :many
+SELECT i.id, i.project_repository_id, i.app_id, i.external_id, i.url, i.title, i.state, i.fingerprint, i.created_at, i.updated_at, i.provider_connection_id
+FROM report_deliveries d
+JOIN issues i ON i.id = d.issue_id
+WHERE d.report_id = $1
+ORDER BY d.created_at
+`
+
+// The issues a report was delivered to, opened for it or grouped into.
+func (q *Queries) ListReportIssues(ctx context.Context, reportID uuid.UUID) ([]Issue, error) {
+	rows, err := q.db.Query(ctx, listReportIssues, reportID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Issue
+	for rows.Next() {
+		var i Issue
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectRepositoryID,
+			&i.AppID,
+			&i.ExternalID,
+			&i.Url,
+			&i.Title,
+			&i.State,
+			&i.Fingerprint,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ProviderConnectionID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listReports = `-- name: ListReports :many
 SELECT id, app_id, report_id, installation_id, session_id, trigger, occurred_at, received_at, queued_at, payload, processed_at, delivery_error FROM reports
 WHERE app_id = $1

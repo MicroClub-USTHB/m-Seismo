@@ -94,6 +94,8 @@ type Querier interface {
 	// The projects that already got the report's issue, whichever of their
 	// repositories it went to.
 	ListReportDeliveryProjects(ctx context.Context, reportID uuid.UUID) ([]uuid.UUID, error)
+	// The issues a report was delivered to, opened for it or grouped into.
+	ListReportIssues(ctx context.Context, reportID uuid.UUID) ([]Issue, error)
 	ListReports(ctx context.Context, arg ListReportsParams) ([]Report, error)
 	ListRoutingRules(ctx context.Context, projectID uuid.UUID) ([]RoutingRule, error)
 	// The rules of every project the app reports into, in the order they are
