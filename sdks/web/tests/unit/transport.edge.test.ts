@@ -1,6 +1,6 @@
 /**
  * Transport edge cases not already covered by `transport.test.ts`:
- * 413 mapping, the missing-`fetch` environment, hostile success bodies, and the
+ * 413 mapping, the missing-`fetch` environment, unreadable success bodies, hostile success bodies, and the
  * "never logs the payload" guarantee.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -64,36 +64,38 @@ afterEach(() => {
   resetOriginalFetch();
 });
 
+const NO_WAIT = { sleep: async () => undefined, keepOnFailure: false };
+
 describe('sendReport edge cases', () => {
   it('maps HTTP 413 (payload too large) to kind http with the status', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(() => Promise.resolve(new Response('{}', { status: 413 }))),
     );
-    const result = await sendReport(report(), config());
+    const result = await sendReport(report(), config(), NO_WAIT);
     expect(result).toMatchObject({ ok: false, kind: 'http', status: 413 });
   });
 
   it('returns a network failure when fetch is not available, without throwing', async () => {
     vi.stubGlobal('fetch', undefined);
     resetOriginalFetch();
-    const result = await sendReport(report(), config());
+    const result = await sendReport(report(), config(), NO_WAIT);
     expect(result).toMatchObject({ ok: false, kind: 'network' });
   });
 
-  it('returns invalid-response when a 2xx body cannot be parsed', async () => {
+  it('treats a 2xx with an unreadable body as accepted, without an id', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(() =>
         Promise.resolve({
           ok: true,
-          status: 201,
+          status: 202,
           json: () => Promise.reject(new Error('not json')),
         } as unknown as Response),
       ),
     );
-    const result = await sendReport(report(), config());
-    expect(result).toMatchObject({ ok: false, kind: 'invalid-response', status: 201 });
+    const result = await sendReport(report(), config(), NO_WAIT);
+    expect(result).toEqual({ ok: true, status: 202 });
   });
 
   it('never throws even when fetch itself throws synchronously', async () => {
@@ -103,7 +105,7 @@ describe('sendReport edge cases', () => {
         throw new Error('sync boom');
       }),
     );
-    await expect(sendReport(report(), config())).resolves.toMatchObject({
+    await expect(sendReport(report(), config(), NO_WAIT)).resolves.toMatchObject({
       ok: false,
       kind: 'network',
     });
@@ -121,7 +123,7 @@ describe('sendReport edge cases', () => {
       'fetch',
       vi.fn(() => Promise.resolve(new Response(JSON.stringify({ id: 'x' }), { status: 201 }))),
     );
-    await sendReport(report(), config());
+    await sendReport(report(), config(), NO_WAIT);
 
     for (const spy of spies) {
       for (const call of spy.mock.calls) {

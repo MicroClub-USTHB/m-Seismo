@@ -19,6 +19,11 @@ import (
 // be when SEISMO_CRASH_WINDOW is not set.
 const defaultCrashWindow = 2 * time.Minute
 
+// ErrCrashPending is returned by ForReport when Crashlytics was searched and
+// doesn't have the crash yet. Crashlytics often takes minutes to process a
+// crash, so looking again later can find it.
+var ErrCrashPending = errors.New("crashprovider: the crash is not in Crashlytics yet")
+
 // newModuleService is NewService plus the deployment's crash source, which
 // resolves apps whose provider is Crashlytics.
 func newModuleService(q db.Querier, cfg *config.Config, src crash.Source) (*Service, error) {
@@ -35,8 +40,9 @@ func newModuleService(q db.Querier, cfg *config.Config, src crash.Source) (*Serv
 // connected per m-Seismo project, so each project the app belongs to is
 // tried until one has the crash. saved is the app's Crashlytics choice, or
 // nil when the app has none: then every Firebase app of the project's
-// connection is searched. No match is not an error: the issue is published
-// without crash details.
+// connection is searched. When a connected project was searched without a
+// match, it returns ErrCrashPending: the issue is published without crash
+// details, and the crash can be looked for again later.
 func (s *Service) resolveCrashlytics(ctx context.Context, appID uuid.UUID, saved *db.AppCrashProvider, report *ingest.Report) (*Event, error) {
 	if s.crashes == nil || report.InstallationID == "" {
 		return nil, nil
@@ -67,6 +73,7 @@ func (s *Service) resolveCrashlytics(ctx context.Context, appID uuid.UUID, saved
 	}
 
 	var errs []error
+	searched := false
 	for _, p := range projects {
 		c, err := s.crashes.Find(ctx, crash.Query{
 			ProjectID:      p.ID.String(),
@@ -75,7 +82,11 @@ func (s *Service) resolveCrashlytics(ctx context.Context, appID uuid.UUID, saved
 			At:             at,
 			Window:         window,
 		})
+		if errors.Is(err, crash.ErrNoSource) {
+			continue
+		}
 		if errors.Is(err, crash.ErrNotFound) {
+			searched = true
 			continue
 		}
 		if err != nil {
@@ -84,7 +95,13 @@ func (s *Service) resolveCrashlytics(ctx context.Context, appID uuid.UUID, saved
 		}
 		return crashlyticsEvent(c), nil
 	}
-	return nil, errors.Join(errs...)
+	if len(errs) > 0 {
+		return nil, errors.Join(errs...)
+	}
+	if searched {
+		return nil, ErrCrashPending
+	}
+	return nil, nil
 }
 
 func crashlyticsEvent(c crash.Crash) *Event {

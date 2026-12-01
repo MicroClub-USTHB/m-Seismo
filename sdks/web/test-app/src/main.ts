@@ -12,6 +12,7 @@ import {
   sendReport,
 } from '@m-seismo/web';
 import type { ContextInput, InitOptions, ReportPayload, SdkEvent } from '@m-seismo/web';
+import { toView } from './receiverView';
 import {
   clearDiagnostics,
   getDiagnosticsCount,
@@ -324,8 +325,8 @@ function renderOutput(): void {
 async function loadLatestReport(): Promise<void> {
   try {
     const response = await fetch(`${RECEIVER_BASE}/__reports?full=1`);
-    const body = (await response.json()) as { count: number; reports: ReportPayload[] };
-    viewerReports = Array.isArray(body.reports) ? body.reports : [];
+    const body = (await response.json()) as { count: number; reports: unknown[] };
+    viewerReports = Array.isArray(body.reports) ? body.reports.map(toView) : [];
     renderOutput();
   } catch (error) {
     record(`viewer: load failed: ${String(error)}`);

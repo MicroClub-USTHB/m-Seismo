@@ -1,6 +1,9 @@
 package worker
 
 import (
+	"context"
+	"time"
+
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/nats-io/nats.go/jetstream"
 	"go.uber.org/fx"
@@ -12,6 +15,7 @@ import (
 	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/db"
 	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/issue"
 	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/observability"
+	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/queue"
 	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/release"
 	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/routing"
 )
@@ -29,12 +33,22 @@ var Module = fx.Module("worker",
 		func(q db.Querier) TrackerLookup { return q },
 		func(s *observability.Service) ObservabilityConfig { return s },
 		func(c *release.Correlator) ReleaseCorrelator { return c },
-		func(q Queries, is Issues, r *routing.Router, l Locks, c *coordinator.Client, cr CrashResolver, cfg *config.Config, links AttachmentLinker, health ServiceHealth, trackers TrackerLookup, obs ObservabilityConfig, rel ReleaseCorrelator) *Processor {
-			return NewProcessor(q, is, r, l, c, cfg.Coordinator.Window, cr, links, health,
+		func(q Queries, is Issues, r *routing.Router, l Locks, c *coordinator.Client, cr CrashResolver, cfg *config.Config, links AttachmentLinker, health ServiceHealth, js jetstream.JetStream, trackers TrackerLookup, obs ObservabilityConfig, rel ReleaseCorrelator) (*Processor, error) {
+			p := NewProcessor(q, is, r, l, c, cfg.Coordinator.Window, cr, links, health,
 				WithTrackerLookup(trackers),
 				WithObservability(obs),
 				WithReleaseCorrelator(rel),
 			)
+			if !cfg.Worker.Enabled {
+				return p, nil
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			lookups, err := queue.NewJetStream(ctx, js)
+			if err != nil {
+				return nil, err
+			}
+			return p.WithCrashLookups(lookups), nil
 		},
 	),
 	fx.Invoke(register),
@@ -46,4 +60,6 @@ func register(lc fx.Lifecycle, cfg *config.Config, js jetstream.JetStream, p *Pr
 	}
 	w := New(js, p, f, cfg.Worker.Concurrency, cfg.Worker.MaxAttempts)
 	lc.Append(fx.Hook{OnStart: w.Start, OnStop: w.Stop})
+	lookups := NewCrashLookupWorker(js, p, cfg.Worker.Concurrency)
+	lc.Append(fx.Hook{OnStart: lookups.Start, OnStop: lookups.Stop})
 }

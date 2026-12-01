@@ -15,6 +15,11 @@ It runs inside the backend process by default. Several processes can run it
 at once: they share one durable consumer, `report-worker`, and JetStream
 hands each message to one of them.
 
+A second consumer, `crash-lookup` on `reports.crash-lookup`, looks again for
+the Crashlytics crash of a report whose issue opened before Crashlytics had
+it, and comments it on the issue (see
+[crashlytics.md](crashlytics.md#how-it-works)).
+
 ## What it does with a report
 
 1. Loads the report by the ID in the message. A report that no longer exists

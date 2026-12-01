@@ -42,6 +42,15 @@ The issue then shows the crash title, trace and a link to the Firebase
 console. No match, or Crashlytics being down, only leaves the crash details
 out of the issue.
 
+Crashlytics often takes a few minutes to process a crash, so the report can
+arrive first. When a crash or non-fatal report finds nothing, its issue
+opens without the crash, and the worker looks again 2, 7, 17 and 47 minutes
+later (`reports.crash-lookup` on NATS, consumer `crash-lookup`). As soon as
+Crashlytics has the crash, a "Firebase Crashlytics" comment with the title,
+trace and console link is added to each issue the report went to. After the
+last look, the issue stays without it. A project without a Crashlytics
+connection is never looked at again.
+
 Crashlytics events carry their own installation UUID, which the app can't
 read on the device, so **the app must write its m-Seismo installation ID
 into Crashlytics as a custom key** (see [3. App setup](#3-app-setup)).

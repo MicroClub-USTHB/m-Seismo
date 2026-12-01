@@ -92,6 +92,21 @@ func (f *fakeQueries) GetIssueOccurrences(_ context.Context, arg db.GetIssueOccu
 	return db.GetIssueOccurrencesRow{Occurrences: n, Installations: n, Versions: []string{"2.3.1"}}, nil
 }
 
+func (f *fakeQueries) ListReportIssues(_ context.Context, reportID uuid.UUID) ([]db.Issue, error) {
+	var out []db.Issue
+	for _, d := range f.deliveries {
+		if d.ReportID != reportID || d.IssueID == nil {
+			continue
+		}
+		for _, iss := range f.issues {
+			if iss.ID == *d.IssueID {
+				out = append(out, iss)
+			}
+		}
+	}
+	return out, nil
+}
+
 func (f *fakeQueries) MarkReportProcessed(context.Context, uuid.UUID) error {
 	f.processed++
 	now := time.Now()

@@ -5,8 +5,8 @@
  * fail predictably: a warning is logged, nothing is thrown, and the SDK stays
  * disabled until a valid `init()` call.
  *
- * The endpoint value is user-supplied. `/api/reports` is only an **ASSUMED**
- * convention (see `docs/backend-contract.md`); no backend host is hard-coded.
+ * The endpoint value is user-supplied, e.g.
+ * `https://seismo.example.com/api/v1/reports`; no backend host is hard-coded.
  */
 import { warn } from './log';
 import { detectMac, parseShortcut } from './shortcut';
@@ -175,11 +175,11 @@ export interface InitOptions {
   readonly endpoint: string;
   /** Application version, copied into `context.application.version`. */
   readonly appVersion?: string;
-  /** Environment name, copied into `context.application.environment`. */
+  /** Environment name, sent as the report's `environment`. */
   readonly environment?: string;
   /**
-   * Optional public project key. Sent as `X-MSeismo-Key` **only if set**.
-   * ASSUMED — see the auth open decision in `docs/backend-contract.md`.
+   * The app's SDK key (`msk_…`), sent as `Authorization: Bearer`. The
+   * backend refuses reports without it.
    */
   readonly projectKey?: string;
   /** Request timeout in milliseconds. Defaults to {@link DEFAULT_TIMEOUT_MS}. */

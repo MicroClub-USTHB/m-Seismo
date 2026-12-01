@@ -63,7 +63,8 @@ describe('lab receiver client', () => {
     expect(calls[1]?.init?.body).toBe(JSON.stringify({ mode: 'fail413', delayMs: 10 }));
     expect(calls[2]?.url).toContain('/__reports?');
     expect(calls[2]?.url).toContain('full=1');
-    expect(calls[2]?.url).toContain('type=manual');
+    // The type is rebuilt from the stored report, so it is filtered here.
+    expect(calls[2]?.url).not.toContain('type=');
     expect(calls[3]?.url).toBe('http://localhost:4010/__stats');
   });
 

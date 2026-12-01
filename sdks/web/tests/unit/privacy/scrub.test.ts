@@ -65,8 +65,8 @@ describe('scrubReport', () => {
     const scrubbed = scrubReport(report);
     expect(scrubbed.breadcrumbs[0]!.message).toContain(SCRUB_MARKER);
     expect(scrubbed.networkFailures[0]!.url).toContain(SCRUB_MARKER);
-    // The user description is intentionally NOT scrubbed in this baseline.
-    expect(scrubbed.description).toBe('user text token=abcd1234');
+    // The user description is scrubbed too.
+    expect(scrubbed.description).toBe('user text token=[REDACTED]');
   });
 
   it('never mutates the input', () => {

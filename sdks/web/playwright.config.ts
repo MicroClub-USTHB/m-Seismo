@@ -34,7 +34,8 @@ export default defineConfig({
       timeout: 120_000,
     },
     {
-      // Local mock receiver (ASSUMED contract). Own port => real cross-origin.
+      // Mock receiver speaking the real contract (spec/ingestion.md), on its own
+      // port so every call is cross-origin. tests/backend uses the real backend.
       command: 'node tools/mock-receiver/server.mjs',
       url: `${RECEIVER_URL}/__health`,
       reuseExistingServer: !process.env.CI,
