@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -19,8 +20,10 @@ import (
 	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/dedup"
 	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/ingest"
 	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/issue"
+	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/observability"
 	seismov1 "github.com/MicroClub-USTHB/m-Seismo/backend/internal/pb/seismo/v1"
 	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/queue"
+	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/release"
 	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/routing"
 	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/triage"
 )
@@ -96,6 +99,42 @@ type AttachmentLinker interface {
 	SignedURL(id uuid.UUID) string
 }
 
+// ObservabilityConfig resolves an app's configured observability platforms.
+// Implemented by *observability.Service.
+type ObservabilityConfig interface {
+	GetConfigForApp(ctx context.Context, appID uuid.UUID) (observability.Config, error)
+}
+
+// ReleaseCorrelator correlates a release with its repository tracker links.
+// Implemented by *release.Correlator.
+type ReleaseCorrelator interface {
+	Correlate(ctx context.Context, req release.CorrelateRequest) (*release.CorrelatedRelease, error)
+}
+
+// TrackerLookup resolves the tracker type of a project repository linked to an app.
+// Implemented by db.Querier.
+type TrackerLookup interface {
+	GetIssueTarget(ctx context.Context, arg db.GetIssueTargetParams) (db.GetIssueTargetRow, error)
+}
+
+// ProcessorOption configures optional processor dependencies.
+type ProcessorOption func(*Processor)
+
+// WithObservability configures the observability configuration provider.
+func WithObservability(obs ObservabilityConfig) ProcessorOption {
+	return func(p *Processor) { p.obs = obs }
+}
+
+// WithReleaseCorrelator configures the release correlator.
+func WithReleaseCorrelator(rel ReleaseCorrelator) ProcessorOption {
+	return func(p *Processor) { p.releases = rel }
+}
+
+// WithTrackerLookup configures repository tracker resolution for release correlation.
+func WithTrackerLookup(t TrackerLookup) ProcessorOption {
+	return func(p *Processor) { p.trackers = t }
+}
+
 // Processor turns one stored report into issues.
 type Processor struct {
 	q      Queries
@@ -104,28 +143,28 @@ type Processor struct {
 	locks  Locks
 	// logs and health are optional; window is how far around the report
 	// they look.
-	logs    ServerLogs
-	health  ServiceHealth
-	window  time.Duration
-	crashes CrashResolver
-	links   AttachmentLinker
-	triager Triager
+	logs     ServerLogs
+	health   ServiceHealth
+	window   time.Duration
+	crashes  CrashResolver
+	links    AttachmentLinker
+	obs      ObservabilityConfig
+	releases ReleaseCorrelator
+	trackers TrackerLookup
+	triager  Triager
 	// lookups is optional: without it, a crash Crashlytics doesn't have
 	// yet is never looked for again.
 	lookups CrashLookups
 }
 
-// Option configures optional Processor dependencies.
-type Option func(*Processor)
-
 // WithTriager sets the triager used to enrich reports.
-func WithTriager(t Triager) Option {
+func WithTriager(t Triager) ProcessorOption {
 	return func(p *Processor) {
 		p.triager = t
 	}
 }
 
-func NewProcessor(q Queries, issues Issues, router Router, locks Locks, logs ServerLogs, window time.Duration, crashes CrashResolver, links AttachmentLinker, health ServiceHealth, opts ...Option) *Processor {
+func NewProcessor(q Queries, issues Issues, router Router, locks Locks, logs ServerLogs, window time.Duration, crashes CrashResolver, links AttachmentLinker, health ServiceHealth, opts ...ProcessorOption) *Processor {
 	p := &Processor{q: q, issues: issues, router: router, locks: locks, logs: logs, window: window, crashes: crashes, links: links, health: health}
 	for _, opt := range opts {
 		opt(p)
@@ -202,37 +241,88 @@ func (p *Processor) Process(ctx context.Context, id uuid.UUID) error {
 	if err != nil {
 		return fmt.Errorf("list attachments of report %s: %w", id, err)
 	}
-	var crashEvent *crashprovider.Event
-	crashPending := false
-	if p.crashes != nil {
-		var resolveErr error
-		crashEvent, resolveErr = p.crashes.ForReport(ctx, row.AppID, &r)
-		crashPending = errors.Is(resolveErr, crashprovider.ErrCrashPending) && isCrash(&r)
-		if resolveErr != nil && !errors.Is(resolveErr, crashprovider.ErrCrashPending) {
-			// Crash reporter delays or outages must not discard or indefinitely
-			// delay the issue. The Sentry resolver still returns a validated link
-			// when its configuration is available.
-			slog.WarnContext(ctx, "crash details unavailable", "report", id, "err", resolveErr)
+	enrichCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+
+	var (
+		crashEvent   *crashprovider.Event
+		crashPending bool
+		serverLogs   *seismov1.AggregateResult
+		healthRows   []healthRow
+		obsLinks     []observability.Link
+		releaseRes   *release.CorrelatedRelease
+		suggestion   triage.Suggestion
+	)
+
+	var wg sync.WaitGroup
+	wg.Add(6)
+
+	// 1. Crash event (the processor context bounds provider lookup latency)
+	go func() {
+		defer wg.Done()
+		if p.crashes != nil {
+			var resolveErr error
+			crashEvent, resolveErr = p.crashes.ForReport(ctx, row.AppID, &r)
+			crashPending = errors.Is(resolveErr, crashprovider.ErrCrashPending) && isCrash(&r)
+			if resolveErr != nil && !errors.Is(resolveErr, crashprovider.ErrCrashPending) {
+				// Crash reporter delays or outages must not discard or indefinitely
+				// delay the issue. The Sentry resolver still returns a validated link
+				// when its configuration is available.
+				slog.WarnContext(ctx, "crash details unavailable", "report", id, "err", resolveErr)
+			}
 		}
-	}
-	repo := ""
-	if len(todo) > 0 {
-		repo = todo[0].Repository
-	}
-	var suggestion triage.Suggestion
-	if p.triager != nil {
-		suggestion = p.triager.TriageReport(ctx, &r, repo)
-	} else {
-		suggestion = triage.Analyze(&r)
-	}
+	}()
+
+	// 2. Server logs (keep processor's context timeout)
+	go func() {
+		defer wg.Done()
+		serverLogs = p.serverLogs(ctx, row)
+	}()
+
+	// 3. Service health (keep processor's context timeout)
+	go func() {
+		defer wg.Done()
+		healthRows = p.serviceHealth(ctx, row)
+	}()
+
+	// 4. Observability links (bounded enrichment timeout)
+	go func() {
+		defer wg.Done()
+		obsLinks = p.observabilityLinks(enrichCtx, row.AppID, r.SessionID, row.OccurredAt)
+	}()
+
+	// 5. Release correlation (bounded enrichment timeout)
+	go func() {
+		defer wg.Done()
+		releaseRes = p.correlateRelease(enrichCtx, row.AppID, todo, r.Release)
+	}()
+
+	// 6. Auto-triage enrichment
+	go func() {
+		defer wg.Done()
+		repo := ""
+		if len(todo) > 0 {
+			repo = todo[0].Repository
+		}
+		if p.triager != nil {
+			suggestion = p.triager.TriageReport(ctx, &r, repo)
+		} else {
+			suggestion = triage.Analyze(&r)
+		}
+	}()
+
+	wg.Wait()
+
 	info := reportInfo{
-		CrashEvent:     crashEvent,
-		ID:             row.ReportID,
-		InstallationID: row.InstallationID,
-		ScreenshotURL:  p.screenshotURL(attachments),
-		ServerLogs:     p.serverLogs(ctx, row),
-		Health:         p.serviceHealth(ctx, row),
-		Triage:         suggestion,
+		CrashEvent:         crashEvent,
+		ID:                 row.ReportID,
+		InstallationID:     row.InstallationID,
+		ScreenshotURL:      p.screenshotURL(attachments),
+		ServerLogs:         serverLogs,
+		Health:             healthRows,
+		ObservabilityLinks: obsLinks,
+		ReleaseCorrelation: releaseRes,
+		Triage:             suggestion,
 	}
 	base := render(&r, info)
 	fingerprint := dedup.Fingerprint(&r)
@@ -476,6 +566,45 @@ func (p *Processor) serverLogs(ctx context.Context, row db.Report) *seismov1.Agg
 		slog.DebugContext(ctx, "no coordinator attached, opening the issue without server logs", "report", row.ID)
 	case err != nil:
 		slog.WarnContext(ctx, "server logs unavailable, opening the issue without them", "report", row.ID, "err", err)
+	}
+	return res
+}
+
+func (p *Processor) observabilityLinks(ctx context.Context, appID uuid.UUID, sessionID string, occurredAt time.Time) []observability.Link {
+	if p.obs == nil || strings.TrimSpace(sessionID) == "" {
+		return nil
+	}
+	cfg, err := p.obs.GetConfigForApp(ctx, appID)
+	if err != nil {
+		slog.WarnContext(ctx, "failed to get observability config", "app_id", appID, "err", err)
+		return nil
+	}
+	return observability.NewBuilder(cfg).BuildLinks(sessionID, occurredAt)
+}
+
+func (p *Processor) correlateRelease(ctx context.Context, appID uuid.UUID, todo []routing.Route, rel *ingest.Release) *release.CorrelatedRelease {
+	if p.releases == nil || rel == nil || len(todo) == 0 {
+		return nil
+	}
+	route := todo[0]
+	tracker := ""
+	if p.trackers != nil {
+		if target, err := p.trackers.GetIssueTarget(ctx, db.GetIssueTargetParams{
+			ID:    route.ProjectRepositoryID,
+			AppID: appID,
+		}); err == nil {
+			tracker = string(target.Tracker)
+		}
+	}
+	res, err := p.releases.Correlate(ctx, release.CorrelateRequest{
+		Tracker:    tracker,
+		Repository: route.Repository,
+		Version:    rel.Version,
+		Build:      rel.Build,
+	})
+	if err != nil {
+		slog.WarnContext(ctx, "failed to correlate release", "repository", route.Repository, "err", err)
+		return nil
 	}
 	return res
 }

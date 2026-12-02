@@ -51,7 +51,7 @@ func renderOccurrence(r *ingest.Report, info reportInfo, n occurrences) string {
 		fmt.Fprintf(&b, "[View in Firebase Crashlytics](%s)\n\n", event.URL)
 	}
 	b.WriteString(stepsSection(r))
-	b.WriteString(environmentSection(r))
+	b.WriteString(environmentSection(r, info))
 	renderServerLogs(&b, info.ServerLogs)
 	renderHealth(&b, info.Health)
 	if info.ScreenshotURL != "" {
