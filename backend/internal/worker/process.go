@@ -25,6 +25,7 @@ import (
 	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/queue"
 	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/release"
 	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/routing"
+	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/triage"
 )
 
 // Issues opens issues in project repositories. Implemented by
@@ -50,6 +51,12 @@ type Queries interface {
 // Implemented by *queue.JetStream.
 type CrashLookups interface {
 	CrashLookup(ctx context.Context, msg queue.CrashLookup) error
+}
+
+// Triager produces suggestions for a report targeting a repository.
+// Implemented by *triage.Service.
+type Triager interface {
+	TriageReport(ctx context.Context, r *ingest.Report, repository string) triage.Suggestion
 }
 
 // Router picks where a report's issues go. Implemented by
@@ -144,9 +151,17 @@ type Processor struct {
 	obs      ObservabilityConfig
 	releases ReleaseCorrelator
 	trackers TrackerLookup
+	triager  Triager
 	// lookups is optional: without it, a crash Crashlytics doesn't have
 	// yet is never looked for again.
 	lookups CrashLookups
+}
+
+// WithTriager sets the triager used to enrich reports.
+func WithTriager(t Triager) ProcessorOption {
+	return func(p *Processor) {
+		p.triager = t
+	}
 }
 
 func NewProcessor(q Queries, issues Issues, router Router, locks Locks, logs ServerLogs, window time.Duration, crashes CrashResolver, links AttachmentLinker, health ServiceHealth, opts ...ProcessorOption) *Processor {
@@ -236,10 +251,11 @@ func (p *Processor) Process(ctx context.Context, id uuid.UUID) error {
 		healthRows   []healthRow
 		obsLinks     []observability.Link
 		releaseRes   *release.CorrelatedRelease
+		suggestion   triage.Suggestion
 	)
 
 	var wg sync.WaitGroup
-	wg.Add(5)
+	wg.Add(6)
 
 	// 1. Crash event (the processor context bounds provider lookup latency)
 	go func() {
@@ -281,6 +297,20 @@ func (p *Processor) Process(ctx context.Context, id uuid.UUID) error {
 		releaseRes = p.correlateRelease(enrichCtx, row.AppID, todo, r.Release)
 	}()
 
+	// 6. Auto-triage enrichment
+	go func() {
+		defer wg.Done()
+		repo := ""
+		if len(todo) > 0 {
+			repo = todo[0].Repository
+		}
+		if p.triager != nil {
+			suggestion = p.triager.TriageReport(ctx, &r, repo)
+		} else {
+			suggestion = triage.Analyze(&r)
+		}
+	}()
+
 	wg.Wait()
 
 	info := reportInfo{
@@ -292,6 +322,7 @@ func (p *Processor) Process(ctx context.Context, id uuid.UUID) error {
 		Health:             healthRows,
 		ObservabilityLinks: obsLinks,
 		ReleaseCorrelation: releaseRes,
+		Triage:             suggestion,
 	}
 	base := render(&r, info)
 	fingerprint := dedup.Fingerprint(&r)
@@ -308,6 +339,14 @@ func (p *Processor) Process(ctx context.Context, id uuid.UUID) error {
 		}
 		draft.Fingerprint = fingerprint
 		draft.Labels, draft.Assignees, draft.Milestone = t.Labels, t.Assignees, t.Milestone
+		if len(draft.Labels) == 0 && len(suggestion.Labels) > 0 {
+			draft.Labels = slices.Clone(suggestion.Labels)
+		}
+		if len(draft.Assignees) == 0 && suggestion.Owner != "" {
+			if rawOwner := strings.TrimPrefix(suggestion.Owner, "@"); rawOwner != "" && !strings.ContainsAny(rawOwner, "/@ \t") {
+				draft.Assignees = []string{rawOwner}
+			}
+		}
 		res, err := p.deliver(ctx, row, &r, info, t, draft)
 		if err != nil {
 			var rl *issue.RateLimitError

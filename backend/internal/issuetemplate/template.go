@@ -17,6 +17,7 @@ type TemplateData struct {
 	Environment   string
 	Logs          string
 	Observability string
+	Triage        string
 }
 
 // compile parses tpl as a Go text/template. Referencing a field TemplateData

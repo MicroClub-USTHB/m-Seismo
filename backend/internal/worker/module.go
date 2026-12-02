@@ -18,6 +18,7 @@ import (
 	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/queue"
 	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/release"
 	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/routing"
+	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/triage"
 )
 
 // Module runs the worker in this process, unless worker.enabled is false.
@@ -30,11 +31,18 @@ var Module = fx.Module("worker",
 		func(s *crashprovider.Service) CrashResolver { return s },
 		func(s *attachment.Service) AttachmentLinker { return s },
 		func(c *coordinator.Client) ServiceHealth { return c },
+		func() *triage.Service {
+			return triage.NewService(nil, nil)
+		},
+		func(s *triage.Service) Triager {
+			return s
+		},
 		func(q db.Querier) TrackerLookup { return q },
 		func(s *observability.Service) ObservabilityConfig { return s },
 		func(c *release.Correlator) ReleaseCorrelator { return c },
-		func(q Queries, is Issues, r *routing.Router, l Locks, c *coordinator.Client, cr CrashResolver, cfg *config.Config, links AttachmentLinker, health ServiceHealth, js jetstream.JetStream, trackers TrackerLookup, obs ObservabilityConfig, rel ReleaseCorrelator) (*Processor, error) {
+		func(q Queries, is Issues, r *routing.Router, l Locks, c *coordinator.Client, cr CrashResolver, cfg *config.Config, links AttachmentLinker, health ServiceHealth, js jetstream.JetStream, triager Triager, trackers TrackerLookup, obs ObservabilityConfig, rel ReleaseCorrelator) (*Processor, error) {
 			p := NewProcessor(q, is, r, l, c, cfg.Coordinator.Window, cr, links, health,
+				WithTriager(triager),
 				WithTrackerLookup(trackers),
 				WithObservability(obs),
 				WithReleaseCorrelator(rel),
