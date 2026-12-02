@@ -169,6 +169,13 @@ type AppKey struct {
 	Kind      AppKeyKind `json:"kind"`
 }
 
+type AppObservabilityProvider struct {
+	AppID     uuid.UUID `json:"app_id"`
+	Provider  string    `json:"provider"`
+	Settings  []byte    `json:"settings"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
 type AppProject struct {
 	AppID     uuid.UUID `json:"app_id"`
 	ProjectID uuid.UUID `json:"project_id"`

@@ -97,7 +97,7 @@ fi
 [[ -n $JSON_TOOL ]] || fatal "need jq or python3 to parse JSON"
 
 # Python fallback understanding the small jq subset used here:
-# paths like .a.b, .[0], .a[1].b, and the ops "get", "len" and "count".
+# paths like .a.b, .[0], .a[1].b, plus the filters "join(separator)" and "length".
 PY_JSON='
 import json, re, sys
 op, path = sys.argv[1], sys.argv[2]
@@ -106,12 +106,22 @@ try:
     v = json.loads(raw) if raw.strip() else None
 except ValueError:
     print("null"); sys.exit(0)
-for name, idx in re.findall(r"\.([A-Za-z_][A-Za-z0-9_]*)|\[(\d+)\]", path):
+filters = [part.strip() for part in path.split("|")]
+for name, idx in re.findall(r"\.([A-Za-z_][A-Za-z0-9_]*)|\[(\d+)\]", filters[0]):
     try:
         v = v[name] if name else v[int(idx)]
     except (KeyError, IndexError, TypeError):
         v = None
         break
+for filter in filters[1:]:
+    if filter == "length":
+        v = len(v) if isinstance(v, (list, dict, str)) else 0
+    elif filter.startswith("join(") and filter.endswith(")"):
+        try:
+            separator = json.loads(filter[5:-1])
+            v = separator.join(str(item) for item in v) if isinstance(v, list) else None
+        except (TypeError, ValueError):
+            v = None
 def out(x):
     if x is None: return "null"
     if isinstance(x, bool): return "true" if x else "false"
