@@ -8,12 +8,13 @@
  * - `Authorization: Bearer <token>` credentials;
  * - JWT-shaped strings (`eyJ….….…`);
  * - `token=…`, `secret: …`, `password=…`, `api_key=…`-style pairs;
- * - long (32+) hex strings and long random-looking base64/url-safe strings.
+ * - long (32+) hex strings and long random-looking base64/url-safe strings;
+ * - email addresses, phone numbers and card numbers, like the iOS and
+ *   Android SDKs.
  *
- * It is applied to error messages/stacks, breadcrumb messages and data strings,
- * network-failure URLs and context strings. It does NOT scrub the user-written
- * `description` — that is Phase 6's job, along with structural redaction, and it
- * can over-redact legitimate text (flagged in the phase report).
+ * It is applied to the user-written description, error messages/stacks,
+ * breadcrumb messages and data strings, network-failure URLs and context
+ * strings. It can over-redact legitimate text (a long number in a sentence).
  *
  * Every function here is pure and never throws.
  */
@@ -28,6 +29,9 @@ const JWT = /\beyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g;
 const KEY_VALUE =
   /\b(token|access[_-]?token|refresh[_-]?token|id[_-]?token|secret|client[_-]?secret|password|passwd|pwd|api[_-]?key|apikey|authorization|auth)\b(["']?\s*[:=]\s*["']?)([^\s"'&,;)\]}{]+)/gi;
 const LONG_HEX = /\b[0-9a-fA-F]{32,}\b/g;
+const EMAIL = /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+const CARD = /\b(?:\d[ -]?){13,16}\b/g;
+const PHONE = /\+?\d[\d\-.\s]{8,}\d/g;
 const LONG_B64 =
   /\b(?=[A-Za-z0-9_-]{32,}\b)(?=[A-Za-z0-9_-]*[0-9])(?=[A-Za-z0-9_-]*[A-Z_-])[A-Za-z0-9_-]+\b/g;
 
@@ -38,7 +42,10 @@ export function scrubText(value: string): string {
     .replace(JWT, SCRUB_MARKER)
     .replace(KEY_VALUE, (_match, key: string, sep: string) => `${key}${sep}${SCRUB_MARKER}`)
     .replace(LONG_HEX, SCRUB_MARKER)
-    .replace(LONG_B64, SCRUB_MARKER);
+    .replace(LONG_B64, SCRUB_MARKER)
+    .replace(EMAIL, SCRUB_MARKER)
+    .replace(CARD, SCRUB_MARKER)
+    .replace(PHONE, SCRUB_MARKER);
 }
 
 /** Recursively scrubs every string inside a JSON value. */
@@ -85,6 +92,7 @@ export function scrubReport(report: ReportPayload): ReportPayload {
 
   return {
     ...report,
+    description: report.description === null ? null : scrubText(report.description),
     error,
     breadcrumbs: report.breadcrumbs.map(scrubBreadcrumb),
     networkFailures: report.networkFailures.map((failure) => ({

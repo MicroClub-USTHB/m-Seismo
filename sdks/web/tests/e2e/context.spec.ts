@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { pageUrl, storedReports } from './wire';
 
 const RECEIVER = 'http://localhost:4010';
 
@@ -10,27 +11,6 @@ async function setMode(
   expect(response.ok()).toBe(true);
 }
 
-interface StoredContext {
-  url: string;
-  timestamp: string;
-  browser: { name: string; version: string };
-  platform: string;
-  viewport: { width: number; height: number };
-  application: Record<string, unknown>;
-  userAgent?: unknown;
-}
-
-interface StoredReport {
-  context: StoredContext;
-  userAgent?: unknown;
-}
-
-async function storedReports(
-  request: import('@playwright/test').APIRequestContext,
-): Promise<{ count: number; reports: StoredReport[] }> {
-  return (await request.get(`${RECEIVER}/__reports`)).json();
-}
-
 test.beforeEach(async ({ page, request }) => {
   await request.post(`${RECEIVER}/__reset`);
   await page.goto('/');
@@ -39,26 +19,25 @@ test.beforeEach(async ({ page, request }) => {
 test('A: a report carries the full automatic context', async ({ page, request }) => {
   await page.getByTestId('send-report').click();
   await expect(page.getByTestId('event-log')).toContainText(
-    'send test report: ok status=201',
+    'send test report: ok status=202',
   );
 
   const stored = await storedReports(request);
   expect(stored.count).toBe(1);
   const report = stored.reports[0]!;
-  const context = report.context;
 
-  expect(context.url).toContain('localhost:5173');
-  expect(Number.isNaN(Date.parse(context.timestamp))).toBe(false);
-  expect(context.browser.name).toBeTruthy();
-  expect(context.browser.version).toBeTruthy();
-  expect(context.platform).toBeTruthy();
-  expect(context.viewport.width).toBeGreaterThan(0);
-  expect(context.viewport.height).toBeGreaterThan(0);
-  expect(context.application).toEqual({ version: '0.0.0', environment: 'test-app' });
+  expect(pageUrl(report)).toContain('localhost:5173');
+  expect(Number.isNaN(Date.parse(report.occurred_at))).toBe(false);
+  // Browser name and version, e.g. "Chrome 140".
+  expect(report.device.model).toMatch(/\S+ \S+/);
+  expect(report.device.os_name).not.toBe('unknown');
+  expect(['portrait', 'landscape']).toContain(report.device.orientation);
+  expect(report.device.locale).toBeTruthy();
+  expect(report.release).toEqual({ version: '0.0.0', build: '0.0.0' });
+  expect(report.environment).toBe('test-app');
 
-  // The raw user agent must never leak, at the top level or inside context.
-  expect(report.userAgent).toBeUndefined();
-  expect(context.userAgent).toBeUndefined();
+  // The raw user agent must never leak.
+  expect(JSON.stringify(report)).not.toMatch(/Mozilla\/5\.0/);
 });
 
 test('B: URL secrets are redacted while ordinary query params survive', async ({
@@ -68,11 +47,11 @@ test('B: URL secrets are redacted while ordinary query params survive', async ({
   await page.getByTestId('context-lab-navigate').click();
   await page.getByTestId('send-report').click();
   await expect(page.getByTestId('event-log')).toContainText(
-    'send test report: ok status=201',
+    'send test report: ok status=202',
   );
 
   const stored = await storedReports(request);
-  const url: string = stored.reports[0]!.context.url;
+  const url = pageUrl(stored.reports[0]!) ?? '';
 
   expect(url).toContain('token=[REDACTED]');
   expect(url).toContain('email=[REDACTED]');
@@ -89,22 +68,22 @@ test('C: application metadata is present with config and omitted without it', as
 }) => {
   // Initial init (page load) configured appVersion/environment.
   await page.getByTestId('send-report').click();
-  await expect(page.getByTestId('event-log')).toContainText('ok status=201');
+  await expect(page.getByTestId('event-log')).toContainText('ok status=202');
 
   // Re-init without any application metadata.
   await page.getByTestId('context-lab-reinit-no-meta').click();
   await page.getByTestId('send-report').click();
   await expect(page.getByTestId('event-log')).toContainText(
-    'send test report: ok status=201',
+    'send test report: ok status=202',
   );
 
   const stored = await storedReports(request);
   expect(stored.count).toBe(2);
-  expect(stored.reports[0]!.context.application).toEqual({
-    version: '0.0.0',
-    environment: 'test-app',
-  });
-  expect(stored.reports[1]!.context.application).toEqual({});
+  expect(stored.reports[0]!.release.version).toBe('0.0.0');
+  expect(stored.reports[0]!.environment).toBe('test-app');
+  // Without metadata, the required fields get neutral values.
+  expect(stored.reports[1]!.release).toEqual({ version: 'unknown', build: 'unknown' });
+  expect(stored.reports[1]!.environment).toBe('production');
 });
 
 test('D: context is collected fresh at submit time, after init', async ({
@@ -114,28 +93,27 @@ test('D: context is collected fresh at submit time, after init', async ({
   // The page was already initialised by load; update the URL afterwards.
   await page.getByTestId('context-lab-navigate').click();
   await page.getByTestId('send-report').click();
-  await expect(page.getByTestId('event-log')).toContainText('ok status=201');
+  await expect(page.getByTestId('event-log')).toContainText('ok status=202');
 
   const stored = await storedReports(request);
   // If context were captured at init, the token-bearing URL would be missing.
-  expect(stored.reports[0]!.context.url).toContain('token=[REDACTED]');
+  expect(pageUrl(stored.reports[0]!)).toContain('token=[REDACTED]');
 });
 
-test('E: the viewport reflects the current window size', async ({ page, request }) => {
+test('E: the orientation follows the current window size', async ({ page, request }) => {
   await page.setViewportSize({ width: 1024, height: 640 });
-  const expected = await page.evaluate(() => ({
-    width: window.innerWidth,
-    height: window.innerHeight,
-  }));
-
   await page.getByTestId('send-report').click();
-  await expect(page.getByTestId('event-log')).toContainText('ok status=201');
+  await expect(page.getByTestId('event-log')).toContainText('ok status=202');
+
+  await page.setViewportSize({ width: 400, height: 800 });
+  await page.getByTestId('send-report').click();
+  await expect(page.getByTestId('event-log')).toContainText(/ok status=202[\s\S]*ok status=202/);
 
   const stored = await storedReports(request);
-  expect(stored.reports[0]!.context.viewport).toEqual(expected);
+  expect(stored.reports.map((report) => report.device.orientation)).toEqual(['landscape', 'portrait']);
 });
 
-test('F: a retry keeps the reportId and re-collects the context', async ({
+test('F: a retry keeps the report ID and re-collects the context', async ({
   page,
   request,
 }) => {
@@ -161,7 +139,7 @@ test('F: a retry keeps the reportId and re-collects the context', async ({
 
   const stored = await storedReports(request);
   expect(stored.count).toBe(1);
-  const url: string = stored.reports[0]!.context.url;
+  const url = pageUrl(stored.reports[0]!) ?? '';
   expect(url).toContain('localhost:5173');
   expect(url).not.toContain('token');
 });

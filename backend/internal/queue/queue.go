@@ -26,6 +26,12 @@ const (
 	// spreads its messages across every worker reading from it.
 	ConsumerReportWorker = "report-worker"
 
+	// SubjectCrashLookup asks to look for a report's Crashlytics crash
+	// again, after its issue was opened without it.
+	SubjectCrashLookup = "reports.crash-lookup"
+	// ConsumerCrashLookup is the durable consumer of crash lookups.
+	ConsumerCrashLookup = "crash-lookup"
+
 	// dedupWindow is how long JetStream remembers a message ID, so the
 	// same report published twice in that window is stored once.
 	dedupWindow = 10 * time.Minute
@@ -33,6 +39,13 @@ const (
 
 // ReportAccepted tells the pipeline that a report was stored.
 type ReportAccepted struct {
+	// ID is the backend's ID for the report (reports.id).
+	ID    uuid.UUID `json:"id"`
+	AppID uuid.UUID `json:"app_id"`
+}
+
+// CrashLookup asks to look for a report's Crashlytics crash again.
+type CrashLookup struct {
 	// ID is the backend's ID for the report (reports.id).
 	ID    uuid.UUID `json:"id"`
 	AppID uuid.UUID `json:"app_id"`
@@ -108,6 +121,38 @@ func (p *JetStream) ReportAccepted(ctx context.Context, msg ReportAccepted) erro
 	}
 	if _, err := p.js.Publish(ctx, SubjectReportAccepted, data, jetstream.WithMsgID(msg.ID.String())); err != nil {
 		return fmt.Errorf("queue: publish report %s: %w", msg.ID, err)
+	}
+	return nil
+}
+
+// CrashLookupConsumer creates or updates the consumer of crash lookups.
+func CrashLookupConsumer(ctx context.Context, js jetstream.JetStream, ackWait time.Duration, maxAckPending int) (jetstream.Consumer, error) {
+	stream, err := EnsureStream(ctx, js)
+	if err != nil {
+		return nil, err
+	}
+	cons, err := stream.CreateOrUpdateConsumer(ctx, jetstream.ConsumerConfig{
+		Durable:       ConsumerCrashLookup,
+		FilterSubject: SubjectCrashLookup,
+		AckPolicy:     jetstream.AckExplicitPolicy,
+		AckWait:       ackWait,
+		MaxAckPending: maxAckPending,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("queue: create consumer %s: %w", ConsumerCrashLookup, err)
+	}
+	return cons, nil
+}
+
+// CrashLookup publishes a crash lookup. The same report is published once
+// within the dedup window.
+func (p *JetStream) CrashLookup(ctx context.Context, msg CrashLookup) error {
+	data, err := json.Marshal(msg)
+	if err != nil {
+		return fmt.Errorf("queue: encode: %w", err)
+	}
+	if _, err := p.js.Publish(ctx, SubjectCrashLookup, data, jetstream.WithMsgID("crash-lookup/"+msg.ID.String())); err != nil {
+		return fmt.Errorf("queue: publish crash lookup of report %s: %w", msg.ID, err)
 	}
 	return nil
 }

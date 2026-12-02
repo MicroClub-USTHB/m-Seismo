@@ -10,7 +10,9 @@ A browser SDK for collecting bug reports: built-in form, optional screenshots, a
 - **Breadcrumbs**: navigation and allow-listed interaction clicks.
 - **Failed `fetch` diagnostics**: records failed/opaque `fetch` calls; successful calls not recorded. XHR not captured.
 - **Browser/app context**: URL (sanitized), browser/platform/viewport when available, app version/environment.
-- **Unified JSON report**: processed, sanitized, sent via transport to the configured endpoint.
+- **Sent to the m-Seismo backend**: each report follows the shared [report schema](../../spec/report.schema.json) and is sent to `POST /api/v1/reports` as described in the [ingestion API](../../spec/ingestion.md): `multipart/form-data`, the app's SDK key as `Authorization: Bearer`, the screenshot as its own part.
+- **Reliable delivery**: `429`, `503` and network errors are retried (honouring `Retry-After`); a report that still can't be sent is kept in `localStorage` and sent again when the browser is back online or the page loads again. The same report ID is kept, so the backend stores it once.
+- **Privacy**: tokens, JWTs, `key=value` secrets, emails, phone and card numbers are redacted, in the description too.
 
 ## Quick start
 
@@ -18,9 +20,10 @@ A browser SDK for collecting bug reports: built-in form, optional screenshots, a
 import { init, openReportForm, captureException, captureMessage } from '@m-seismo/web';
 
 const ok = init({
-  endpoint: 'http://localhost:4010/api/reports',
+  endpoint: 'https://seismo.example.com/api/v1/reports',
+  projectKey: 'msk_…', // the app's SDK key, from the dashboard
   appVersion: '1.0.0',
-  environment: 'dev',
+  environment: 'production',
   shortcut: 'Ctrl+Enter',
   launcher: true,
   screenshot: true,
@@ -31,7 +34,9 @@ captureException(err);
 captureMessage('note');
 ```
 
-`endpoint` is required (absolute http(s)). Invalid config logs a warning and leaves the SDK disabled. `destroy()` tears down DOM side effects.
+`endpoint` is required (absolute http(s)). Without `projectKey` the backend answers `401`. Invalid config logs a warning and leaves the SDK disabled. `destroy()` tears down DOM side effects.
+
+The m-Seismo backend accepts reports from any origin (CORS), so the SDK works on any site.
 
 ## Run it locally
 
@@ -44,7 +49,7 @@ npm ci
 
 In separate terminals:
 ```bash
-node tools/mock-receiver/server.mjs  # http://localhost:4010
+node tools/mock-receiver/server.mjs  # http://localhost:4010, answers like the ingestion API
 npm run dev                          # http://localhost:5173
 ```
 
@@ -62,9 +67,12 @@ From `sdks/web/`:
 | E2E (one project) | `npx playwright test --project=chromium` |
 | E2E (chromium+firefox) | `npm run test:e2e:local` |
 | E2E (all) | `npm run test:e2e` |
+| Against the real backend (Docker) | `make web-e2e-backend`, from the repository root |
 
 Open Playwright report with `npx playwright show-report`.  
-**CI:** `.github/workflows/web-sdk-ci.yml` runs typecheck, test, build on Node 20 for `sdks/web/**`.
+The e2e suites use the mock receiver, which can play outages (`503`, `429`, timeouts) on demand. `tests/backend` runs the SDK against the real backend started with Docker, to check that both agree on the format, the key and CORS.
+
+**CI:** `.github/workflows/web-ci.yml` runs typecheck, unit tests and build on Node 20, then the tests against the real backend.
 
 ## Main components
 
@@ -87,32 +95,18 @@ Open Playwright report with `npx playwright show-report`.
 
 ## Report format
 
-```json
-{
-  "schemaVersion": 2,
-  "sdkVersion": "0.0.0",
-  "reportId": "6f1c2b9e-3a4d-4c1f-9b2e-2f0a7d5c8e11",
-  "type": "manual",
-  "trigger": "form",
-  "description": "Button does nothing",
-  "error": null,
-  "context": {"url": "http://localhost:5173/", "timestamp": "2026-10-27T00:00:00.000Z", "application": {}},
-  "breadcrumbs": [],
-  "networkFailures": [],
-  "screenshot": null
-}
-```
+What reaches the backend is the shared [report schema](../../spec/report.schema.json) (snake_case, `trigger` `manual` for the form and `non_fatal` for errors), built by `src/transport/wire.ts`. What the schema has no field for is sent as log lines (see the limitations below).
 
-See `docs/report.schema.json` and `docs/backend-contract.md` (assumed/draft).
+The mock receiver validates every report against `spec/report.schema.json`.
 
 ## Configuration
 
 | Option | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `endpoint` | `string` (http(s)) | — | Required. |
-| `appVersion`/`environment` | `string` | — | Copied to context.application. |
-| `projectKey` | `string` | — | Sent as `X-MSeismo-Key` only if set. |
-| `timeoutMs` | `number` | `10000` | Request timeout. |
+| `appVersion`/`environment` | `string` | — | Sent as `release` and `environment` (`unknown` and `production` when unset). |
+| `projectKey` | `string` | — | The app's SDK key (`msk_…`), sent as `Authorization: Bearer`. |
+| `timeoutMs` | `number` | `10000` | Request timeout. A timed-out report is kept and sent again later. |
 | `shortcut` | `string \| false` | `'Ctrl+Enter'` | Invalid disables with warning. |
 | `launcher` | `boolean \| {label?,position?}` | `false` | Floating button. |
 | `screenshot` | `boolean` | `true` | Offer screenshot in form. |
@@ -123,9 +117,9 @@ See `docs/report.schema.json` and `docs/backend-contract.md` (assumed/draft).
 
 ## Limitations / roadmap
 
-- **Privacy:** baseline scrubber only (Phase 6 pending).
-- **Reliability:** no retries or offline queue (Phase 8 pending).
-- **Backend:** Go backend does not exist; contract is a draft verified only against the mock receiver.
+- **Privacy:** pattern-based redaction; a secret written in plain prose ("my password is …") is not caught.
+- **Screenshots:** only a picked PNG or JPEG file; no automatic capture of the page.
+- **Report shape:** what the schema has no field for (the error's context, flags, occurrence count) is sent as log lines.
 - **Capture gaps:** no XHR, no `console.error`; CSS/layout problems not auto-detected.
 - **Other:** no source-map resolution; weak fingerprints possible for cross-origin script errors.
 

@@ -9,7 +9,7 @@
  * The module is SSR-safe: importing it touches no `window`/`document`, and DOM
  * work only happens inside `init()`/`openReportForm()` when a browser exists.
  *
- * Anything backend-shaped is **ASSUMED** — see `docs/backend-contract.md`.
+ * Reports reach the backend as `spec/ingestion.md` describes (see `transport/wire.ts`).
  */
 import { initSdk, openForm, destroySdk } from './core/sdk';
 import type { InitOptions } from './core/config';
@@ -88,7 +88,8 @@ export { DEFAULT_SENSITIVE_QUERY_PARAMS, MAX_URL_LENGTH } from './context/saniti
 export { sanitize } from './privacy/index';
 export type { SanitizedReport } from './privacy/index';
 
-export { sendReport } from './transport/index';
+export { flushOutbox, sendReport, toWireReport, toWireRequest } from './transport/index';
+export type { SendOptions, WireRequest } from './transport/index';
 export type { SendFailure, SendFailureKind, SendResult, SendSuccess } from './transport/index';
 
 export interface CaptureContext {

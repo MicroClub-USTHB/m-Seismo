@@ -1,6 +1,9 @@
 package worker
 
 import (
+	"context"
+	"time"
+
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/nats-io/nats.go/jetstream"
 	"go.uber.org/fx"
@@ -11,6 +14,7 @@ import (
 	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/crashprovider"
 	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/db"
 	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/issue"
+	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/queue"
 	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/routing"
 	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/triage"
 )
@@ -31,8 +35,18 @@ var Module = fx.Module("worker",
 		func(s *triage.Service) Triager {
 			return s
 		},
-		func(q Queries, is Issues, r *routing.Router, l Locks, c *coordinator.Client, cr CrashResolver, cfg *config.Config, links AttachmentLinker, health ServiceHealth, triager Triager) *Processor {
-			return NewProcessor(q, is, r, l, c, cfg.Coordinator.Window, cr, links, health, WithTriager(triager))
+		func(q Queries, is Issues, r *routing.Router, l Locks, c *coordinator.Client, cr CrashResolver, cfg *config.Config, links AttachmentLinker, health ServiceHealth, triager Triager, js jetstream.JetStream) (*Processor, error) {
+			p := NewProcessor(q, is, r, l, c, cfg.Coordinator.Window, cr, links, health, WithTriager(triager))
+			if !cfg.Worker.Enabled {
+				return p, nil
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			lookups, err := queue.NewJetStream(ctx, js)
+			if err != nil {
+				return nil, err
+			}
+			return p.WithCrashLookups(lookups), nil
 		},
 	),
 	fx.Invoke(register),
@@ -44,4 +58,6 @@ func register(lc fx.Lifecycle, cfg *config.Config, js jetstream.JetStream, p *Pr
 	}
 	w := New(js, p, f, cfg.Worker.Concurrency, cfg.Worker.MaxAttempts)
 	lc.Append(fx.Hook{OnStart: w.Start, OnStop: w.Stop})
+	lookups := NewCrashLookupWorker(js, p, cfg.Worker.Concurrency)
+	lc.Append(fx.Hook{OnStart: lookups.Start, OnStop: lookups.Stop})
 }

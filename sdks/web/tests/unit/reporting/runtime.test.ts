@@ -21,7 +21,7 @@ function errorEvent(message = 'boom'): ErrorDiagnosticEvent {
 
 function okResponse(): Response {
   return new Response(JSON.stringify({ id: 'srv-1' }), {
-    status: 201,
+    status: 202,
     headers: { 'content-type': 'application/json' },
   });
 }
@@ -45,11 +45,12 @@ function start(reporting: Record<string, unknown> = {}): void {
   });
 }
 
-function lastBody(): Record<string, unknown> {
+/** The `report` part of the last request. */
+async function lastBody(): Promise<Record<string, unknown>> {
   const calls = fetchSpy.mock.calls;
-  const call = calls[calls.length - 1] as [unknown, { body?: string } | undefined] | undefined;
-  const init_ = call?.[1];
-  return JSON.parse(init_?.body ?? '{}') as Record<string, unknown>;
+  const call = calls[calls.length - 1] as [unknown, { body?: FormData } | undefined] | undefined;
+  const part = call?.[1]?.body?.get('report') as Blob | null | undefined;
+  return JSON.parse((await part?.text()) ?? '{}') as Record<string, unknown>;
 }
 
 afterEach(() => {
@@ -68,14 +69,15 @@ describe('runtime automatic reporting', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it('sends an automatic_error report when autoReport is errors', async () => {
+  it('sends an automatic error as a non-fatal crash when autoReport is errors', async () => {
     start({ autoReport: 'errors' });
     handleAutomaticDiagnostic(errorEvent());
     await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
-    const body = lastBody();
-    expect(body['type']).toBe('automatic_error');
-    expect(body['trigger']).toBe('automatic');
-    expect(body['description']).toBeNull();
+    const body = await lastBody();
+    expect(body['trigger']).toBe('non_fatal');
+    expect(body['auto_submitted']).toBe(true);
+    expect(body['crash']).toMatchObject({ type: 'TypeError', reason: 'boom' });
+    expect(body['user_input']).toBeUndefined();
   });
 
   it('does not start a second automatic report while one is in flight', async () => {
@@ -99,18 +101,18 @@ describe('runtime captured reporting', () => {
     start({ autoReport: 'off' });
     captureException(new Error('handled'));
     await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
-    const body = lastBody();
-    expect(body['type']).toBe('captured_exception');
-    expect(body['trigger']).toBe('api');
+    const body = await lastBody();
+    expect(body['trigger']).toBe('non_fatal');
+    expect(body['crash']).toMatchObject({ reason: 'handled' });
   });
 
   it('sends a captured_message report from captureMessage', async () => {
     start({ autoReport: 'off' });
     captureMessage('checkout stalled');
     await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
-    const body = lastBody();
-    expect(body['type']).toBe('captured_message');
-    expect((body['error'] as { message: string }).message).toBe('checkout stalled');
+    const body = await lastBody();
+    expect(body['auto_submitted']).toBe(true);
+    expect((body['crash'] as { reason: string }).reason).toBe('checkout stalled');
   });
 
   it('does not send captured reports when sendCapturedExceptions is false', async () => {
@@ -125,7 +127,7 @@ describe('runtime captured reporting', () => {
     start({ sendCapturedExceptions: false });
     const result = await processInput({ source: 'form', description: 'user report' });
     expect(result.status).toBe('sent');
-    expect(lastBody()['type']).toBe('manual');
+    expect((await lastBody())['trigger']).toBe('manual');
   });
 });
 

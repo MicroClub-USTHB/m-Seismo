@@ -2,7 +2,7 @@
  * Screenshot file handling for the bug-report form.
  *
  * The user picks an image file; we validate its type and size and encode it as
- * base64 for the **ASSUMED** inline-attachment contract. There is NO automatic
+ * base64; the transport sends it as the `screenshot` part. There is NO automatic
  * screen capture — a screenshot is only ever attached when the user chooses one.
  */
 import type { ScreenshotAttachment } from '../core/types';
@@ -14,7 +14,6 @@ export const MAX_SCREENSHOT_BYTES = 1_048_576;
 export const ALLOWED_SCREENSHOT_MIME: readonly string[] = [
   'image/png',
   'image/jpeg',
-  'image/webp',
 ];
 
 export type ScreenshotValidation =

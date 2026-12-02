@@ -20,6 +20,7 @@ import (
 	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/ingest"
 	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/issue"
 	seismov1 "github.com/MicroClub-USTHB/m-Seismo/backend/internal/pb/seismo/v1"
+	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/queue"
 	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/routing"
 	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/triage"
 )
@@ -40,6 +41,13 @@ type Queries interface {
 	MarkReportProcessed(ctx context.Context, id uuid.UUID) error
 	GetOpenIssueByFingerprint(ctx context.Context, arg db.GetOpenIssueByFingerprintParams) (db.Issue, error)
 	GetIssueOccurrences(ctx context.Context, arg db.GetIssueOccurrencesParams) (db.GetIssueOccurrencesRow, error)
+	ListReportIssues(ctx context.Context, reportID uuid.UUID) ([]db.Issue, error)
+}
+
+// CrashLookups schedules another look for a report's Crashlytics crash.
+// Implemented by *queue.JetStream.
+type CrashLookups interface {
+	CrashLookup(ctx context.Context, msg queue.CrashLookup) error
 }
 
 // Triager produces suggestions for a report targeting a repository.
@@ -102,6 +110,9 @@ type Processor struct {
 	crashes CrashResolver
 	links   AttachmentLinker
 	triager Triager
+	// lookups is optional: without it, a crash Crashlytics doesn't have
+	// yet is never looked for again.
+	lookups CrashLookups
 }
 
 // Option configures optional Processor dependencies.
@@ -119,6 +130,13 @@ func NewProcessor(q Queries, issues Issues, router Router, locks Locks, logs Ser
 	for _, opt := range opts {
 		opt(p)
 	}
+	return p
+}
+
+// WithCrashLookups makes the processor look for a crash again later when
+// Crashlytics doesn't have it yet.
+func (p *Processor) WithCrashLookups(l CrashLookups) *Processor {
+	p.lookups = l
 	return p
 }
 
@@ -185,10 +203,12 @@ func (p *Processor) Process(ctx context.Context, id uuid.UUID) error {
 		return fmt.Errorf("list attachments of report %s: %w", id, err)
 	}
 	var crashEvent *crashprovider.Event
+	crashPending := false
 	if p.crashes != nil {
 		var resolveErr error
 		crashEvent, resolveErr = p.crashes.ForReport(ctx, row.AppID, &r)
-		if resolveErr != nil {
+		crashPending = errors.Is(resolveErr, crashprovider.ErrCrashPending) && isCrash(&r)
+		if resolveErr != nil && !errors.Is(resolveErr, crashprovider.ErrCrashPending) {
 			// Crash reporter delays or outages must not discard or indefinitely
 			// delay the issue. The Sentry resolver still returns a validated link
 			// when its configuration is available.
@@ -276,7 +296,80 @@ func (p *Processor) Process(ctx context.Context, id uuid.UUID) error {
 	if len(errs) > 0 {
 		return errors.Join(errs...)
 	}
+	if crashPending {
+		p.lookForCrashLater(ctx, row)
+	}
 	return p.markProcessed(ctx, id)
+}
+
+// isCrash tells whether a report is about a crash, the only reports
+// Crashlytics can be expected to have.
+func isCrash(r *ingest.Report) bool {
+	return r.Trigger == "crash" || r.Trigger == "non_fatal"
+}
+
+// lookForCrashLater schedules another look for the report's Crashlytics
+// crash. Failing to is logged only: the issue is already open.
+func (p *Processor) lookForCrashLater(ctx context.Context, row db.Report) {
+	if p.lookups == nil {
+		return
+	}
+	if err := p.lookups.CrashLookup(ctx, queue.CrashLookup{ID: row.ID, AppID: row.AppID}); err != nil {
+		slog.WarnContext(ctx, "could not schedule another Crashlytics lookup", "report", row.ID, "err", err)
+		return
+	}
+	slog.InfoContext(ctx, "crash not in Crashlytics yet, looking again later", "report", row.ID)
+}
+
+// errCrashStillPending is returned by FollowUpCrash while Crashlytics still
+// doesn't have the crash.
+var errCrashStillPending = errors.New("worker: the crash is still not in Crashlytics")
+
+// FollowUpCrash looks again for the Crashlytics crash of a report whose
+// issue was opened without it. When found, it is added as a comment on
+// each issue the report went to. It returns errCrashStillPending while
+// Crashlytics doesn't have it.
+func (p *Processor) FollowUpCrash(ctx context.Context, id uuid.UUID) error {
+	if p.crashes == nil {
+		return nil
+	}
+	row, err := p.q.GetReport(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("load report %s: %w", id, err)
+	}
+	var r ingest.Report
+	if err := json.Unmarshal(row.Payload, &r); err != nil {
+		return nil
+	}
+
+	event, err := p.crashes.ForReport(ctx, row.AppID, &r)
+	if errors.Is(err, crashprovider.ErrCrashPending) {
+		return errCrashStillPending
+	}
+	if err != nil {
+		return err
+	}
+	if event == nil || event.Provider != "crashlytics" {
+		return nil
+	}
+
+	issues, err := p.q.ListReportIssues(ctx, id)
+	if err != nil {
+		return fmt.Errorf("list issues of report %s: %w", id, err)
+	}
+	body := crashFollowUpComment(row.ReportID.String(), event)
+	var errs []error
+	for _, iss := range issues {
+		if _, err := p.issues.CommentOn(ctx, row.AppID, iss, body); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		slog.InfoContext(ctx, "Crashlytics crash added to the issue", "report", id, "url", iss.Url)
+	}
+	return errors.Join(errs...)
 }
 
 // delivered is where a report went in one repository.
