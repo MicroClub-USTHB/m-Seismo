@@ -16,7 +16,7 @@ import { McButton } from '../../../components/mc-button'
 import { McCard } from '../../../components/mc-card'
 import { McBadge } from '../../../components/mc-badge'
 import { AppTabs } from '../../../features/app-tabs'
-import { KeysSection, RETURN_KEY, TestIssueSection, TrackerCard } from '../../../features/app-sections'
+import { KeysSection, RetentionSection, RETURN_KEY, TestIssueSection, TrackerCard } from '../../../features/app-sections'
 import {
   McSelect,
   McSelectContent,
@@ -138,6 +138,7 @@ function AppConnectionsPage() {
       <ProjectsSection appId={appId} />
       <KeysSection appId={appId} />
       <TestIssueSection appId={appId} />
+      <RetentionSection appId={appId} />
     </Shell>
   )
 }

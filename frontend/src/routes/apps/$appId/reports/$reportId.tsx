@@ -1,10 +1,16 @@
-import { createFileRoute, Link, redirect } from '@tanstack/react-router'
+import { createFileRoute, Link, redirect, useNavigate } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { api, type ReportDetail } from '../../../../lib/api'
 import { getStoredOwner } from '../../../../lib/auth'
 import { Shell } from '../../../../lib/Shell'
 import { McCard } from '../../../../components/mc-card'
-import { formatDate, RetryButton, StatusBadge } from '../../../../features/reports'
+import {
+  DeleteInstallationButton,
+  DeleteReportButton,
+  formatDate,
+  RetryButton,
+  StatusBadge,
+} from '../../../../features/reports'
 
 export const Route = createFileRoute('/apps/$appId/reports/$reportId')({
   beforeLoad: () => {
@@ -15,6 +21,8 @@ export const Route = createFileRoute('/apps/$appId/reports/$reportId')({
 
 function ReportPage() {
   const { appId, reportId } = Route.useParams()
+  const navigate = useNavigate()
+  const backToList = () => navigate({ to: '/apps/$appId/reports', params: { appId } })
 
   const report = useQuery({
     queryKey: ['apps', appId, 'reports', 'detail', reportId],
@@ -65,6 +73,11 @@ function ReportPage() {
               </Row>
             </dl>
           </McCard>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <DeleteReportButton appId={appId} reportId={r.report_id} onDeleted={backToList} />
+            <DeleteInstallationButton appId={appId} installationId={r.installation_id} onDeleted={backToList} />
+          </div>
 
           <section className="space-y-3">
             <h3 className="text-sm font-medium text-foreground">Issues</h3>

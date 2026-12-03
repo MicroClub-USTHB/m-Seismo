@@ -14,7 +14,13 @@ import {
   McSelectValue,
 } from '../../../../components/mc-select'
 import { AppTabs } from '../../../../features/app-tabs'
-import { formatDate, RetryButton, StatusBadge } from '../../../../features/reports'
+import {
+  DeleteInstallationButton,
+  DeleteReportButton,
+  formatDate,
+  RetryButton,
+  StatusBadge,
+} from '../../../../features/reports'
 
 interface ReportsSearch {
   status?: ReportStatus
@@ -133,6 +139,10 @@ function ReportsPage() {
             navigate({ search: (s: ReportsSearch) => ({ ...s, before: e.target.value || undefined }) })
           }
         />
+
+        <div className="ml-auto">
+          <DeleteInstallationButton appId={appId} />
+        </div>
       </div>
 
       {reports.isLoading && <p className="text-sm text-muted-foreground">Loading…</p>}
@@ -182,8 +192,11 @@ function ReportsPage() {
                       </a>
                     ))}
                   </td>
-                  <td className="px-4 py-2.5 text-right">
-                    {r.status === 'failed' && <RetryButton appId={appId} reportId={r.report_id} size="sm" />}
+                  <td className="whitespace-nowrap px-4 py-2.5 text-right">
+                    <span className="inline-flex items-center gap-2">
+                      {r.status === 'failed' && <RetryButton appId={appId} reportId={r.report_id} size="sm" />}
+                      <DeleteReportButton appId={appId} reportId={r.report_id} size="sm" />
+                    </span>
                   </td>
                 </tr>
               ))}

@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Check, Copy } from 'lucide-react'
 import {
   api,
   ApiError,
+  type App,
   type AppKey,
   type AppKeyCreated,
   type CredentialStatus,
@@ -273,6 +274,79 @@ export function TestIssueSection({ appId }: { appId: string }) {
       {sendTest.isError && (
         <p className="text-sm text-destructive">
           {sendTest.error instanceof ApiError ? sendTest.error.message : 'could not send test issue'}
+        </p>
+      )}
+    </section>
+  )
+}
+
+/** How long the server keeps this app's reports and attachments; older ones
+ * are deleted by the daily retention sweep. */
+export function RetentionSection({ appId }: { appId: string }) {
+  const queryClient = useQueryClient()
+  const app = useQuery({
+    queryKey: ['apps', appId],
+    queryFn: () => api.get<App>(`/apps/${appId}`),
+  })
+  const current = app.data?.retention_days ?? null
+  const [days, setDays] = useState('')
+
+  useEffect(() => {
+    setDays(current === null ? '' : String(current))
+  }, [current])
+
+  const parsed = Number(days)
+  const valid = days.trim() !== '' && Number.isInteger(parsed) && parsed > 0 && parsed <= 2147483647
+  const changed = valid && parsed !== current
+
+  const save = useMutation({
+    mutationFn: () => api.patch<App>(`/apps/${appId}`, { retention_days: parsed }),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(['apps', appId], updated)
+      queryClient.invalidateQueries({ queryKey: ['apps'], exact: true })
+    },
+  })
+
+  return (
+    <section className="space-y-3">
+      <div>
+        <h3 className="text-sm font-medium text-foreground">Retention</h3>
+        <p className="text-sm text-muted-foreground">
+          Reports and their attachments older than this are deleted automatically, once a day.
+        </p>
+      </div>
+
+      <form
+        className="flex flex-wrap items-end gap-3"
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (changed) save.mutate()
+        }}
+      >
+        <McInput
+          type="number"
+          min={1}
+          step={1}
+          inputMode="numeric"
+          label="Keep reports for (days)"
+          className="w-44"
+          placeholder="Server default"
+          value={days}
+          onChange={(e) => {
+            setDays(e.target.value)
+            save.reset()
+          }}
+          error={days.trim() !== '' && !valid ? 'Enter a whole number of days, 1 or more' : undefined}
+          description={current === null ? "Not set: the server's default period applies." : undefined}
+        />
+        <McButton type="submit" disabled={!changed} isLoading={save.isPending}>
+          Save
+        </McButton>
+      </form>
+      {save.isSuccess && <p className="text-sm text-success">Retention saved.</p>}
+      {save.isError && (
+        <p className="text-sm text-destructive">
+          {save.error instanceof ApiError ? save.error.message : 'could not save retention'}
         </p>
       )}
     </section>
