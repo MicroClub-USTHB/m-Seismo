@@ -311,7 +311,8 @@ CREATE TABLE public.report_deliveries (
     project_repository_id uuid NOT NULL,
     issue_id uuid,
     url text NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    regression boolean DEFAULT false NOT NULL
 );
 
 
@@ -964,4 +965,5 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20261030180000'),
     ('20261031090000'),
     ('20261114100000'),
-    ('20261124234500');
+    ('20261124234500'),
+    ('20261203090000');

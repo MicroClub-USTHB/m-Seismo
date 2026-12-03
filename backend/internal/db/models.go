@@ -304,6 +304,7 @@ type ReportDelivery struct {
 	IssueID             *uuid.UUID `json:"issue_id"`
 	Url                 string     `json:"url"`
 	CreatedAt           time.Time  `json:"created_at"`
+	Regression          bool       `json:"regression"`
 }
 
 type RoutingRule struct {

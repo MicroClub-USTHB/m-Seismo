@@ -81,9 +81,27 @@ fingerprint (`issues.fingerprint`, set when m-Seismo opens an issue):
    so it is not repeated;
 3. the delivery is recorded against that issue.
 
-An issue closed on the tracker since is recorded as closed and the report
-opens a new issue. Telling that a bug came back (a regression) is not done
-yet.
+An issue closed on the tracker since is recorded as closed. Then, when the
+bug has a closed issue, the worker checks whether it came back (a
+regression, FR-57, `regression.go`):
+
+1. it lists the releases of every report of the bug delivered to the
+   repository's issues;
+2. the report is a regression when its release is newer than every one of
+   them it can be compared with. Releases are ordered by version (semver,
+   up to four numbers, pre-releases before the release), then by build as
+   a number when the versions are the same. A version or build that isn't
+   a number can't be compared and is left out;
+3. a regression reopens the bug's last closed issue, adds the labels
+   `regression` and `release:<version>` (`build:<build>` without a
+   version), and comments which release the bug is back in and the newest
+   one it was seen in before. Bitbucket has no labels: the comment says
+   it. The issue is recorded as open and the delivery as a regression;
+4. a report from the same or an older build, most likely from an install
+   not updated yet, or one that can't be compared with any, opens a new
+   issue.
+
+An issue closed again is reopened again by the next newer build.
 
 Two reports of a new bug can come in together, on two workers. So the
 worker takes a Postgres advisory lock on the repository and fingerprint
@@ -99,7 +117,12 @@ crash report ──▶ fingerprint ──▶ lock (repository, fingerprint)
                      └─ yes ─▶ still open on the tracker?
                                 ├─ yes ─▶ comment: "Seen again: 12 reports,
                                 │         5 installations · versions 2.4.0, 2.5.0"
-                                └─ no ──▶ record it closed, open a new issue
+                                └─ no ──▶ record it closed
+                                             │
+             closed issue and a build newer than any the bug was seen in?
+                     ├─ yes ─▶ reopen it, label regression + release:2.6.0,
+                     │         comment "Regression: back in version 2.6.0"
+                     └─ no ──▶ open a new issue
 ```
 
 ## Never lost, never doubled
@@ -158,13 +181,12 @@ to:
 | `issue_id` | the issue row, or null if the issue was opened but could not be recorded; set null when the issue row is deleted |
 | `url` | the issue's URL on the tracker |
 | `created_at` | when it was delivered |
+| `regression` | the report reopened its bug's closed issue (FR-57) |
 
 `reports.processed_at` is set when every target has its issue.
 
 ## Not done yet
 
-- **Regressions**: a closed issue's bug coming back opens a new issue
-  without saying it is back.
 - **Counts in the issue itself**: they are in each comment, as the
   trackers' issue bodies are not updated.
 - **Crash enrichment**: no Crashlytics crash yet. Server logs come from the

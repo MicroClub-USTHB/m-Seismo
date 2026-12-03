@@ -54,6 +54,39 @@ func (q *Queries) CreateIssue(ctx context.Context, arg CreateIssueParams) (Issue
 	return i, err
 }
 
+const getLatestClosedIssueByFingerprint = `-- name: GetLatestClosedIssueByFingerprint :one
+SELECT id, project_repository_id, app_id, external_id, url, title, state, fingerprint, created_at, updated_at, provider_connection_id FROM issues
+WHERE project_repository_id = $1 AND fingerprint = $2 AND state = 'closed'
+ORDER BY created_at DESC
+LIMIT 1
+`
+
+type GetLatestClosedIssueByFingerprintParams struct {
+	ProjectRepositoryID uuid.UUID `json:"project_repository_id"`
+	Fingerprint         *string   `json:"fingerprint"`
+}
+
+// The bug's most recent issue closed on the tracker, for regression
+// detection (FR-57).
+func (q *Queries) GetLatestClosedIssueByFingerprint(ctx context.Context, arg GetLatestClosedIssueByFingerprintParams) (Issue, error) {
+	row := q.db.QueryRow(ctx, getLatestClosedIssueByFingerprint, arg.ProjectRepositoryID, arg.Fingerprint)
+	var i Issue
+	err := row.Scan(
+		&i.ID,
+		&i.ProjectRepositoryID,
+		&i.AppID,
+		&i.ExternalID,
+		&i.Url,
+		&i.Title,
+		&i.State,
+		&i.Fingerprint,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ProviderConnectionID,
+	)
+	return i, err
+}
+
 const getOpenIssueByFingerprint = `-- name: GetOpenIssueByFingerprint :one
 SELECT id, project_repository_id, app_id, external_id, url, title, state, fingerprint, created_at, updated_at, provider_connection_id FROM issues
 WHERE project_repository_id = $1 AND fingerprint = $2 AND state = 'open'

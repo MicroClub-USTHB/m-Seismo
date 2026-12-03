@@ -282,9 +282,10 @@ else with 422.
 | `Open(Issue)` | `POST /repos/{o}/{r}/issues` | Sends title, body (omitted if empty), labels, assignees, and milestone (see below). Returns `Ref{ID: "o/r#N", URL: html_url}`. |
 | `Comment(Ref, body)` | `POST /repos/{o}/{r}/issues/{N}/comments` | For dedup (FR-55). |
 | `IsOpen(Ref)` | `GET /repos/{o}/{r}/issues/{N}` | `state == "open"`. For status sync (FR-51) and regressions (FR-57). |
+| `Reopen(Ref, labels)` | `PATCH /repos/{o}/{r}/issues/{N}` then `POST /repos/{o}/{r}/issues/{N}/labels` | `state: open`, `state_reason: reopened`; the labels are added to the issue's, not replacing them. For regressions (FR-57). |
 
-**Ref format.** `Ref.ID` is `owner/name#number`, so `Comment` and `IsOpen`
-work with the ref alone, without a database lookup. `parseRef` validates it.
+**Ref format.** `Ref.ID` is `owner/name#number`, so `Comment`, `IsOpen` and
+`Reopen` work with the ref alone, without a database lookup. `parseRef` validates it.
 
 **Milestones.** `issue.Issue.Milestone` is a *title*, which is what a routing
 rule would hold. GitHub wants a *number*. `milestoneNumber` pages through the

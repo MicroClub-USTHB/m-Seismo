@@ -63,6 +63,8 @@ type fakeOpener struct {
 	// closed lists the refs closed on the tracker.
 	closed   map[string]bool
 	comments []string
+	// reopened lists "ref: label, label" per Reopen call.
+	reopened []string
 }
 
 func (o *fakeOpener) Open(_ context.Context, in Issue) (Ref, error) {
@@ -84,6 +86,12 @@ func (o *fakeOpener) Comment(_ context.Context, ref Ref, body string) error {
 
 func (o *fakeOpener) IsOpen(_ context.Context, ref Ref) (bool, error) {
 	return !o.closed[ref.ID], nil
+}
+
+func (o *fakeOpener) Reopen(_ context.Context, ref Ref, labels []string) error {
+	o.reopened = append(o.reopened, ref.ID+": "+strings.Join(labels, ", "))
+	delete(o.closed, ref.ID)
+	return nil
 }
 
 // fakeSource opens only on GitHub and covers like GitHub does: a connection
@@ -304,6 +312,31 @@ func TestCommentOn(t *testing.T) {
 	}
 	if len(q.states) != 1 || q.states[0].ID != closed.ID || q.states[0].State != "closed" {
 		t.Errorf("closed issue not recorded as closed: %+v", q.states)
+	}
+}
+
+func TestReopen(t *testing.T) {
+	appID := uuid.New()
+	tg := newTarget("octo/ok", db.TrackerGithub)
+	q := &fakeQuerier{
+		targets: []db.ListIssueTargetsForAppRow{tg},
+		conns:   map[uuid.UUID][]db.ProviderConnection{appID: {newConn(appID, db.TrackerGithub, "42", "octo")}},
+	}
+	op := &fakeOpener{closed: map[string]bool{"octo/ok#2": true}}
+	svc := NewService(q, &fakeSource{opener: op}, nil)
+
+	closed := db.Issue{ID: uuid.New(), ProjectRepositoryID: tg.ProjectRepositoryID, ExternalID: "octo/ok#2", State: "closed"}
+	if err := svc.Reopen(context.Background(), appID, closed, []string{"regression", "release:1.4.0"}, "back in 1.4.0"); err != nil {
+		t.Fatal(err)
+	}
+	if len(op.reopened) != 1 || op.reopened[0] != "octo/ok#2: regression, release:1.4.0" {
+		t.Errorf("reopened = %v", op.reopened)
+	}
+	if len(op.comments) != 1 || op.comments[0] != "octo/ok#2: back in 1.4.0" {
+		t.Errorf("comments = %v", op.comments)
+	}
+	if len(q.states) != 1 || q.states[0].ID != closed.ID || q.states[0].State != "open" {
+		t.Errorf("issue not recorded as open: %+v", q.states)
 	}
 }
 

@@ -48,6 +48,7 @@ type Opener interface {       // one per tracker, bound to one connection
     Open(ctx, Issue) (Ref, error)
     Comment(ctx, Ref, body string) error   // dedup, FR-55
     IsOpen(ctx, Ref) (bool, error)         // status sync / regressions, FR-51/57
+    Reopen(ctx, Ref, labels []string) error // regressions, FR-57
 }
 
 type Connection struct {      // one of an app's tracker connections

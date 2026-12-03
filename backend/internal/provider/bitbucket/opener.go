@@ -103,6 +103,20 @@ func (o *opener) IsOpen(ctx context.Context, ref issue.Ref) (bool, error) {
 	return openStates[got.State], nil
 }
 
+// Reopen sets the issue back to "open". Bitbucket issues have no labels,
+// so labels are ignored; the caller's comment says what they would say.
+func (o *opener) Reopen(ctx context.Context, ref issue.Ref, _ []string) error {
+	path, id, err := parseRef(ref)
+	if err != nil {
+		return err
+	}
+	req := map[string]string{"state": "open"}
+	if _, err := o.p.api.Do(ctx, o.auth, http.MethodPut, fmt.Sprintf("%s/issues/%d", path, id), req, nil); err != nil {
+		return fmt.Errorf("bitbucket: reopen %s: %w", ref.ID, err)
+	}
+	return nil
+}
+
 // hasMilestone looks for a milestone by exact name in the first page (up
 // to 100 milestones).
 func (o *opener) hasMilestone(ctx context.Context, path, name string) (bool, error) {

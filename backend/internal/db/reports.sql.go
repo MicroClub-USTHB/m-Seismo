@@ -25,8 +25,8 @@ func (q *Queries) ClearReportFailure(ctx context.Context, id uuid.UUID) error {
 }
 
 const createReportDelivery = `-- name: CreateReportDelivery :exec
-INSERT INTO report_deliveries (report_id, project_repository_id, issue_id, url)
-VALUES ($1, $2, $3, $4)
+INSERT INTO report_deliveries (report_id, project_repository_id, issue_id, url, regression)
+VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT (report_id, project_repository_id) DO NOTHING
 `
 
@@ -35,6 +35,7 @@ type CreateReportDeliveryParams struct {
 	ProjectRepositoryID uuid.UUID  `json:"project_repository_id"`
 	IssueID             *uuid.UUID `json:"issue_id"`
 	Url                 string     `json:"url"`
+	Regression          bool       `json:"regression"`
 }
 
 func (q *Queries) CreateReportDelivery(ctx context.Context, arg CreateReportDeliveryParams) error {
@@ -43,6 +44,7 @@ func (q *Queries) CreateReportDelivery(ctx context.Context, arg CreateReportDeli
 		arg.ProjectRepositoryID,
 		arg.IssueID,
 		arg.Url,
+		arg.Regression,
 	)
 	return err
 }
@@ -283,6 +285,51 @@ func (q *Queries) InsertReportAttachment(ctx context.Context, arg InsertReportAt
 	return err
 }
 
+const listBugReleases = `-- name: ListBugReleases :many
+SELECT DISTINCT
+    coalesce(r.payload -> 'release' ->> 'version', '')::text AS version,
+    coalesce(r.payload -> 'release' ->> 'build', '')::text AS build
+FROM issues i
+JOIN report_deliveries d ON d.issue_id = i.id
+JOIN reports r ON r.id = d.report_id
+WHERE i.project_repository_id = $1
+  AND i.fingerprint = $2
+  AND r.payload -> 'release' IS NOT NULL
+`
+
+type ListBugReleasesParams struct {
+	ProjectRepositoryID uuid.UUID `json:"project_repository_id"`
+	Fingerprint         *string   `json:"fingerprint"`
+}
+
+type ListBugReleasesRow struct {
+	Version string `json:"version"`
+	Build   string `json:"build"`
+}
+
+// The releases (version, build) of every report of a bug delivered to a
+// repository's issues, to tell whether a report of it comes from a newer
+// build (FR-57).
+func (q *Queries) ListBugReleases(ctx context.Context, arg ListBugReleasesParams) ([]ListBugReleasesRow, error) {
+	rows, err := q.db.Query(ctx, listBugReleases, arg.ProjectRepositoryID, arg.Fingerprint)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListBugReleasesRow
+	for rows.Next() {
+		var i ListBugReleasesRow
+		if err := rows.Scan(&i.Version, &i.Build); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listReportAttachments = `-- name: ListReportAttachments :many
 SELECT id, name FROM report_attachments
 WHERE report_id = $1
@@ -347,7 +394,7 @@ func (q *Queries) ListReportAttachmentsWithData(ctx context.Context, reportID uu
 }
 
 const listReportDeliveries = `-- name: ListReportDeliveries :many
-SELECT report_id, project_repository_id, issue_id, url, created_at FROM report_deliveries
+SELECT report_id, project_repository_id, issue_id, url, created_at, regression FROM report_deliveries
 WHERE report_id = $1
 `
 
@@ -366,6 +413,7 @@ func (q *Queries) ListReportDeliveries(ctx context.Context, reportID uuid.UUID) 
 			&i.IssueID,
 			&i.Url,
 			&i.CreatedAt,
+			&i.Regression,
 		); err != nil {
 			return nil, err
 		}
@@ -378,7 +426,7 @@ func (q *Queries) ListReportDeliveries(ctx context.Context, reportID uuid.UUID) 
 }
 
 const listReportDeliveriesByReportIDs = `-- name: ListReportDeliveriesByReportIDs :many
-SELECT report_id, project_repository_id, issue_id, url, created_at FROM report_deliveries
+SELECT report_id, project_repository_id, issue_id, url, created_at, regression FROM report_deliveries
 WHERE report_id = ANY($1::uuid[])
 ORDER BY created_at ASC
 `
@@ -398,6 +446,7 @@ func (q *Queries) ListReportDeliveriesByReportIDs(ctx context.Context, reportIds
 			&i.IssueID,
 			&i.Url,
 			&i.CreatedAt,
+			&i.Regression,
 		); err != nil {
 			return nil, err
 		}
