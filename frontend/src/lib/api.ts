@@ -81,6 +81,8 @@ export interface App {
   name: string
   platform: Platform
   bundle_id: string
+  /** Days reports are kept; null means the server's default applies. */
+  retention_days: number | null
   created_at: string
   updated_at: string
 }
@@ -232,6 +234,11 @@ export interface ReportSummary {
   status: ReportStatus
   delivery_error?: string
   issue_urls: string[]
+}
+
+/** DELETE /apps/{id}/installations/{installationId}/reports */
+export interface DeleteInstallationResult {
+  deleted: number
 }
 
 export interface ReportPage {
