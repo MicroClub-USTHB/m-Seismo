@@ -32,6 +32,7 @@ import (
 type Issues interface {
 	OpenInRepository(ctx context.Context, appID, projectRepositoryID uuid.UUID, d issue.Draft) (issue.Result, error)
 	CommentOn(ctx context.Context, appID uuid.UUID, iss db.Issue, body string) (bool, error)
+	Reopen(ctx context.Context, appID uuid.UUID, iss db.Issue, labels []string, body string) error
 }
 
 // Queries is the part of db.Querier the processor uses.
@@ -43,6 +44,8 @@ type Queries interface {
 	MarkReportProcessed(ctx context.Context, id uuid.UUID) error
 	GetOpenIssueByFingerprint(ctx context.Context, arg db.GetOpenIssueByFingerprintParams) (db.Issue, error)
 	GetIssueOccurrences(ctx context.Context, arg db.GetIssueOccurrencesParams) (db.GetIssueOccurrencesRow, error)
+	GetLatestClosedIssueByFingerprint(ctx context.Context, arg db.GetLatestClosedIssueByFingerprintParams) (db.Issue, error)
+	ListBugReleases(ctx context.Context, arg db.ListBugReleasesParams) ([]db.ListBugReleasesRow, error)
 	ListReportIssues(ctx context.Context, reportID uuid.UUID) ([]db.Issue, error)
 }
 
@@ -329,6 +332,7 @@ func (p *Processor) Process(ctx context.Context, id uuid.UUID) error {
 			ProjectRepositoryID: t.ProjectRepositoryID,
 			IssueID:             issueID,
 			Url:                 res.Ref.URL,
+			Regression:          res.regression,
 		})
 		if err != nil {
 			// The issue exists but the next attempt can't know it and will
@@ -338,7 +342,9 @@ func (p *Processor) Process(ctx context.Context, id uuid.UUID) error {
 			errs = append(errs, fmt.Errorf("record delivery to %s: %w", t.Repository, err))
 			continue
 		}
-		if res.grouped {
+		if res.regression {
+			slog.InfoContext(ctx, "issue reopened, the bug is back in a newer build", "report", id, "repository", t.Repository, "url", res.Ref.URL)
+		} else if res.grouped {
 			slog.InfoContext(ctx, "report added to an open issue", "report", id, "repository", t.Repository, "url", res.Ref.URL)
 		} else {
 			slog.InfoContext(ctx, "issue opened", "report", id, "repository", t.Repository, "url", res.Ref.URL)
@@ -428,6 +434,8 @@ type delivered struct {
 	issue.Result
 	// grouped is set when the report was added to an issue already open.
 	grouped bool
+	// regression is set when the report reopened its bug's closed issue.
+	regression bool
 }
 
 // deliver opens the route's issue, or comments on the open issue the
@@ -468,12 +476,58 @@ func (p *Processor) deliver(ctx context.Context, row db.Report, r *ingest.Report
 			res := issue.Result{IssueID: existing.ID, Ref: issue.Ref{ID: existing.ExternalID, URL: existing.Url}}
 			return delivered{Result: res, grouped: true}, nil
 		}
-		// Closed on the tracker since: the bug is back, it gets a new
-		// issue.
+		// Closed on the tracker since: the bug is back.
 	}
 
+	if res, ok, err := p.reopenRegression(ctx, row, r, info, t, draft.Fingerprint); ok || err != nil {
+		return res, err
+	}
 	res, err := p.issues.OpenInRepository(ctx, row.AppID, t.ProjectRepositoryID, draft)
 	return delivered{Result: res}, err
+}
+
+// reopenRegression reopens the bug's last closed issue when the report
+// comes from a newer build than every report of the bug delivered to the
+// repository's issues (FR-57),
+// tagged with the release it came back in. ok is false when there is no
+// such issue or the report isn't newer: the bug then gets a new issue, as
+// before.
+func (p *Processor) reopenRegression(ctx context.Context, row db.Report, r *ingest.Report, info reportInfo, t routing.Route, fingerprint string) (delivered, bool, error) {
+	if r.Release == nil {
+		return delivered{}, false, nil
+	}
+	closed, err := p.q.GetLatestClosedIssueByFingerprint(ctx, db.GetLatestClosedIssueByFingerprintParams{
+		ProjectRepositoryID: t.ProjectRepositoryID,
+		Fingerprint:         &fingerprint,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return delivered{}, false, nil
+	}
+	if err != nil {
+		return delivered{}, false, fmt.Errorf("find the closed issue of report %s: %w", row.ID, err)
+	}
+	seen, err := p.q.ListBugReleases(ctx, db.ListBugReleasesParams{
+		ProjectRepositoryID: t.ProjectRepositoryID,
+		Fingerprint:         &fingerprint,
+	})
+	if err != nil {
+		return delivered{}, false, fmt.Errorf("list the releases of report %s's bug: %w", row.ID, err)
+	}
+	before, regression := regressionOf(r.Release, seen)
+	if !regression {
+		return delivered{}, false, nil
+	}
+
+	n, err := p.q.GetIssueOccurrences(ctx, db.GetIssueOccurrencesParams{IssueID: closed.ID, ReportID: row.ID})
+	if err != nil {
+		return delivered{}, false, fmt.Errorf("count the reports of issue %s: %w", closed.ID, err)
+	}
+	body := renderRegression(r, info, occurrences{Reports: int(n.Occurrences), Installations: int(n.Installations), Versions: n.Versions}, before)
+	if err := p.issues.Reopen(ctx, row.AppID, closed, regressionLabels(*r.Release), body); err != nil {
+		return delivered{}, false, err
+	}
+	res := issue.Result{IssueID: closed.ID, Ref: issue.Ref{ID: closed.ExternalID, URL: closed.Url}}
+	return delivered{Result: res, grouped: true, regression: true}, true, nil
 }
 
 func (p *Processor) markProcessed(ctx context.Context, id uuid.UUID) error {

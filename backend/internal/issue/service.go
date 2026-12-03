@@ -252,6 +252,36 @@ func (s *Service) CommentOn(ctx context.Context, appID uuid.UUID, iss db.Issue, 
 	return true, nil
 }
 
+// Reopen reopens an issue m-Seismo opened that was closed on the tracker
+// since, adds labels to it, posts body as a comment and records it as open
+// again. The worker uses it when the issue's bug comes back in a newer
+// build (FR-57).
+func (s *Service) Reopen(ctx context.Context, appID uuid.UUID, iss db.Issue, labels []string, body string) error {
+	t, err := s.target(ctx, appID, iss.ProjectRepositoryID)
+	if err != nil {
+		return err
+	}
+	if t.Err != nil {
+		return t.Err
+	}
+	opener, err := s.openers.Opener(ctx, *t.Connection)
+	if err != nil {
+		return fmt.Errorf("issue: %s opener for %s: %w", t.Tracker, t.Repository, err)
+	}
+
+	ref := Ref{ID: iss.ExternalID, URL: iss.Url}
+	if err := opener.Reopen(ctx, ref, labels); err != nil {
+		return fmt.Errorf("issue: reopen %s %s: %w", t.Tracker, ref.ID, err)
+	}
+	if err := opener.Comment(ctx, ref, body); err != nil {
+		return fmt.Errorf("issue: comment on %s %s: %w", t.Tracker, ref.ID, err)
+	}
+	if err := s.q.SetIssueState(ctx, db.SetIssueStateParams{ID: iss.ID, State: "open"}); err != nil {
+		return fmt.Errorf("issue: record %s as open: %w", ref.ID, err)
+	}
+	return nil
+}
+
 // target resolves one project repository of the app and the app's
 // connection for it. A repository the app cannot reach has Err set.
 func (s *Service) target(ctx context.Context, appID, projectRepositoryID uuid.UUID) (Target, error) {

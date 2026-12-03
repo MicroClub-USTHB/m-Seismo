@@ -55,6 +55,9 @@ type Querier interface {
 	// credentials come from the app's connections, resolved by the caller.
 	GetIssueTarget(ctx context.Context, arg GetIssueTargetParams) (GetIssueTargetRow, error)
 	GetIssueTemplate(ctx context.Context, arg GetIssueTemplateParams) (IssueTemplate, error)
+	// The bug's most recent issue closed on the tracker, for regression
+	// detection (FR-57).
+	GetLatestClosedIssueByFingerprint(ctx context.Context, arg GetLatestClosedIssueByFingerprintParams) (Issue, error)
 	GetOpenIssueByFingerprint(ctx context.Context, arg GetOpenIssueByFingerprintParams) (Issue, error)
 	GetOwnerByEmail(ctx context.Context, email string) (Owner, error)
 	GetOwnerByID(ctx context.Context, id uuid.UUID) (Owner, error)
@@ -78,6 +81,10 @@ type Querier interface {
 	ListAppObservabilityProviders(ctx context.Context, appID uuid.UUID) ([]AppObservabilityProvider, error)
 	ListAppProjects(ctx context.Context, appID uuid.UUID) ([]Project, error)
 	ListApps(ctx context.Context, ownerID uuid.UUID) ([]App, error)
+	// The releases (version, build) of every report of a bug delivered to a
+	// repository's issues, to tell whether a report of it comes from a newer
+	// build (FR-57).
+	ListBugReleases(ctx context.Context, arg ListBugReleasesParams) ([]ListBugReleasesRow, error)
 	ListCrashlyticsConnections(ctx context.Context) ([]CrashlyticsConnection, error)
 	// The default repository of every project linked to the app.
 	ListIssueTargetsForApp(ctx context.Context, appID uuid.UUID) ([]ListIssueTargetsForAppRow, error)

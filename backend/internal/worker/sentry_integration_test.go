@@ -41,6 +41,10 @@ func (c *capturedIssue) CommentOn(context.Context, uuid.UUID, db.Issue, string) 
 	return true, nil
 }
 
+func (c *capturedIssue) Reopen(context.Context, uuid.UUID, db.Issue, []string, string) error {
+	return nil
+}
+
 // Exercise the real queue consumer, report/connection persistence and processor.
 // Only Sentry and the tracker write boundary are simulated.
 func TestSentryReportQueueToIssueIntegration(t *testing.T) {

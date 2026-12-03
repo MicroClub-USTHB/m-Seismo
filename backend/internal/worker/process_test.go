@@ -43,6 +43,8 @@ type fakeQueries struct {
 	processed int
 	// issues are the issues opened so far, as recorded by issue.Service.
 	issues []db.Issue
+	// releaseOf is the release of each report crashReportIn made.
+	releaseOf map[uuid.UUID]ingest.Release
 }
 
 func (f *fakeQueries) GetReport(_ context.Context, id uuid.UUID) (db.Report, error) {
@@ -67,7 +69,7 @@ func (f *fakeQueries) ListReportDeliveryProjects(_ context.Context, reportID uui
 }
 
 func (f *fakeQueries) CreateReportDelivery(_ context.Context, arg db.CreateReportDeliveryParams) error {
-	f.deliveries = append(f.deliveries, db.ReportDelivery{ReportID: arg.ReportID, ProjectRepositoryID: arg.ProjectRepositoryID, IssueID: arg.IssueID, Url: arg.Url})
+	f.deliveries = append(f.deliveries, db.ReportDelivery{ReportID: arg.ReportID, ProjectRepositoryID: arg.ProjectRepositoryID, IssueID: arg.IssueID, Url: arg.Url, Regression: arg.Regression})
 	return nil
 }
 
@@ -78,6 +80,45 @@ func (f *fakeQueries) GetOpenIssueByFingerprint(_ context.Context, arg db.GetOpe
 		}
 	}
 	return db.Issue{}, pgx.ErrNoRows
+}
+
+func (f *fakeQueries) GetLatestClosedIssueByFingerprint(_ context.Context, arg db.GetLatestClosedIssueByFingerprintParams) (db.Issue, error) {
+	for _, iss := range slices.Backward(f.issues) {
+		if iss.ProjectRepositoryID == arg.ProjectRepositoryID && *iss.Fingerprint == *arg.Fingerprint && iss.State == "closed" {
+			return iss, nil
+		}
+	}
+	return db.Issue{}, pgx.ErrNoRows
+}
+
+func (f *fakeQueries) ListBugReleases(_ context.Context, arg db.ListBugReleasesParams) ([]db.ListBugReleasesRow, error) {
+	ofBug := map[uuid.UUID]bool{}
+	for _, iss := range f.issues {
+		if iss.ProjectRepositoryID == arg.ProjectRepositoryID && *iss.Fingerprint == *arg.Fingerprint {
+			ofBug[iss.ID] = true
+		}
+	}
+	var out []db.ListBugReleasesRow
+	for _, d := range f.deliveries {
+		rel, ok := f.releaseOf[d.ReportID]
+		if !ok || d.IssueID == nil || !ofBug[*d.IssueID] {
+			continue
+		}
+		row := db.ListBugReleasesRow{Version: rel.Version, Build: rel.Build}
+		if !slices.Contains(out, row) {
+			out = append(out, row)
+		}
+	}
+	return out, nil
+}
+
+// setIssueState records a state change, as issue.Service does.
+func (f *fakeQueries) setIssueState(id uuid.UUID, state string) {
+	for i := range f.issues {
+		if f.issues[i].ID == id {
+			f.issues[i].State = state
+		}
+	}
 }
 
 // GetIssueOccurrences counts the deliveries to the issue, plus the report
@@ -134,6 +175,8 @@ type fakeIssues struct {
 	opened   []uuid.UUID
 	drafts   []issue.Draft
 	comments []string
+	// reopened lists the labels of each Reopen call.
+	reopened [][]string
 }
 
 func (f *fakeIssues) OpenInRepository(_ context.Context, _, repo uuid.UUID, d issue.Draft) (issue.Result, error) {
@@ -149,10 +192,19 @@ func (f *fakeIssues) OpenInRepository(_ context.Context, _, repo uuid.UUID, d is
 
 func (f *fakeIssues) CommentOn(_ context.Context, _ uuid.UUID, iss db.Issue, body string) (bool, error) {
 	if f.closed[iss.ID] {
+		f.q.setIssueState(iss.ID, "closed")
 		return false, nil
 	}
 	f.comments = append(f.comments, body)
 	return true, nil
+}
+
+func (f *fakeIssues) Reopen(_ context.Context, _ uuid.UUID, iss db.Issue, labels []string, body string) error {
+	delete(f.closed, iss.ID)
+	f.q.setIssueState(iss.ID, "open")
+	f.reopened = append(f.reopened, labels)
+	f.comments = append(f.comments, body)
+	return nil
 }
 
 // fakeLocks records the keys locked and checks each is released.
@@ -289,10 +341,16 @@ func TestProcessSkipsProjectsAlreadyDelivered(t *testing.T) {
 // call, from the same bug.
 func crashReport(t *testing.T, q *fakeQueries) {
 	t.Helper()
+	crashReportIn(t, q, ingest.Release{Version: "2.3.1", Build: "87"})
+}
+
+// crashReportIn is crashReport from another release.
+func crashReportIn(t *testing.T, q *fakeQueries, rel ingest.Release) {
+	t.Helper()
 	payload, _ := json.Marshal(map[string]any{
 		"platform": "android",
 		"trigger":  "crash",
-		"release":  map[string]string{"version": "2.3.1", "build": "87"},
+		"release":  rel,
 		"crash": map[string]any{
 			"type":        "java.lang.IllegalStateException",
 			"reason":      "Fragment not attached",
@@ -300,6 +358,10 @@ func crashReport(t *testing.T, q *fakeQueries) {
 		},
 	})
 	q.report = &db.Report{ID: uuid.New(), AppID: q.report.AppID, ReportID: uuid.New(), InstallationID: uuid.New(), Payload: payload}
+	if q.releaseOf == nil {
+		q.releaseOf = map[uuid.UUID]ingest.Release{}
+	}
+	q.releaseOf[q.report.ID] = rel
 }
 
 func TestProcessGroupsReportsOfTheSameBug(t *testing.T) {
@@ -365,6 +427,82 @@ func TestProcessOpensAgainWhenTheIssueWasClosed(t *testing.T) {
 	}
 	if len(is.opened) != 2 || len(is.comments) != 0 {
 		t.Errorf("opened %d issues and %d comments, want a new issue", len(is.opened), len(is.comments))
+	}
+}
+
+func TestProcessReopensARegression(t *testing.T) {
+	q, is, p := newFixture(t, 1)
+	process := func(rel ingest.Release) {
+		t.Helper()
+		crashReportIn(t, q, rel)
+		if err := p.Process(context.Background(), q.report.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	process(ingest.Release{Version: "2.3.1", Build: "87"})
+	first := q.issues[0]
+	is.closed[first.ID] = true
+
+	// Back in a newer version: the closed issue is reopened, not a new one.
+	process(ingest.Release{Version: "2.4.0", Build: "90"})
+	if len(is.opened) != 1 || len(is.reopened) != 1 {
+		t.Fatalf("opened %d issues and reopened %d, want the first issue reopened", len(is.opened), len(is.reopened))
+	}
+	if got := strings.Join(is.reopened[0], ","); got != "regression,release:2.4.0" {
+		t.Errorf("labels = %s", got)
+	}
+	if !strings.Contains(is.comments[0], "**Regression**: this bug was closed and is back in version 2.4.0 (build 90) (newest before: version 2.3.1 (build 87)).") {
+		t.Errorf("comment does not say it is a regression:\n%s", is.comments[0])
+	}
+	d := q.deliveries[1]
+	if d.IssueID == nil || *d.IssueID != first.ID || !d.Regression {
+		t.Errorf("delivery = %+v, want a regression on the first issue", d)
+	}
+	if q.issues[0].State != "open" {
+		t.Errorf("issue state = %s, want open", q.issues[0].State)
+	}
+
+	// Open again: the next report of the same build is grouped as usual.
+	process(ingest.Release{Version: "2.4.0", Build: "90"})
+	if len(is.opened) != 1 || len(is.reopened) != 1 || len(is.comments) != 2 || q.deliveries[2].Regression {
+		t.Fatalf("opened %d, reopened %d, comments %d, regression %v; want a grouped comment",
+			len(is.opened), len(is.reopened), len(is.comments), q.deliveries[2].Regression)
+	}
+
+	// Closed again and back once more: reopened again, every time.
+	is.closed[first.ID] = true
+	process(ingest.Release{Version: "2.4.1", Build: "91"})
+	if len(is.opened) != 1 || len(is.reopened) != 2 || strings.Join(is.reopened[1], ",") != "regression,release:2.4.1" {
+		t.Errorf("opened %d, reopened %v; want the first issue reopened again", len(is.opened), is.reopened)
+	}
+}
+
+func TestProcessDoesNotReopenForAnOlderOrUnknownBuild(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		rel  ingest.Release
+	}{
+		{"older version", ingest.Release{Version: "2.2.0", Build: "80"}},
+		{"same version, older build", ingest.Release{Version: "2.3.1", Build: "86"}},
+		{"version that is not a number", ingest.Release{Version: "nightly", Build: "x"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q, is, p := newFixture(t, 1)
+			crashReport(t, q)
+			if err := p.Process(context.Background(), q.report.ID); err != nil {
+				t.Fatal(err)
+			}
+			is.closed[q.issues[0].ID] = true
+
+			crashReportIn(t, q, tc.rel)
+			if err := p.Process(context.Background(), q.report.ID); err != nil {
+				t.Fatal(err)
+			}
+			if len(is.opened) != 2 || len(is.reopened) != 0 || q.deliveries[1].Regression {
+				t.Errorf("opened %d, reopened %d; want a new issue", len(is.opened), len(is.reopened))
+			}
+		})
 	}
 }
 

@@ -91,6 +91,22 @@ func (o *opener) IsOpen(ctx context.Context, ref issue.Ref) (bool, error) {
 	return got.State == "opened", nil
 }
 
+func (o *opener) Reopen(ctx context.Context, ref issue.Ref, labels []string) error {
+	repo, iid, err := parseRef(ref)
+	if err != nil {
+		return err
+	}
+	req := map[string]string{"state_event": "reopen"}
+	if len(labels) > 0 {
+		req["add_labels"] = strings.Join(labels, ",")
+	}
+	path := fmt.Sprintf("%s/issues/%d", projectPath(repo), iid)
+	if _, err := o.p.api.Do(ctx, o.auth, http.MethodPut, path, req, nil); err != nil {
+		return fmt.Errorf("gitlab: reopen %s: %w", ref.ID, err)
+	}
+	return nil
+}
+
 // milestoneID finds an active milestone by exact title; 0 when there is
 // none.
 func (o *opener) milestoneID(ctx context.Context, repo, title string) (int, error) {

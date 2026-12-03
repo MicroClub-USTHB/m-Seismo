@@ -105,6 +105,32 @@ func (o *opener) IsOpen(ctx context.Context, ref issue.Ref) (bool, error) {
 	return got.GetState() == "open", nil
 }
 
+func (o *opener) Reopen(ctx context.Context, ref issue.Ref, labels []string) error {
+	owner, name, number, err := parseRef(ref.ID)
+	if err != nil {
+		return err
+	}
+	err = o.p.call(ctx, o.inst.id, o.inst.writes, func() error {
+		_, _, err := o.inst.client.Issues.Update(ctx, owner, name, number, gh.UpdateIssueRequest{State: new("open"), StateReason: new("reopened")})
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("github: reopen %s: %w", ref.ID, err)
+	}
+	if len(labels) == 0 {
+		return nil
+	}
+	// Added to the issue's labels; editing them would replace them.
+	err = o.p.call(ctx, o.inst.id, o.inst.writes, func() error {
+		_, _, err := o.inst.client.Issues.AddLabelsToIssue(ctx, owner, name, number, labels)
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("github: label %s: %w", ref.ID, err)
+	}
+	return nil
+}
+
 // milestoneNumber resolves an open milestone by title; 0 means not found.
 // Open milestones are cached per repository for milestoneCacheTTL.
 func (o *opener) milestoneNumber(ctx context.Context, owner, name, title string) (int, error) {

@@ -43,8 +43,8 @@ SELECT * FROM report_deliveries
 WHERE report_id = $1;
 
 -- name: CreateReportDelivery :exec
-INSERT INTO report_deliveries (report_id, project_repository_id, issue_id, url)
-VALUES ($1, $2, $3, $4)
+INSERT INTO report_deliveries (report_id, project_repository_id, issue_id, url, regression)
+VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT (report_id, project_repository_id) DO NOTHING;
 
 -- name: ListReportAttachments :many
@@ -130,6 +130,20 @@ SELECT * FROM report_deliveries
 WHERE report_id = ANY(sqlc.arg('report_ids')::uuid[])
 ORDER BY created_at ASC;
 
+
+-- name: ListBugReleases :many
+-- The releases (version, build) of every report of a bug delivered to a
+-- repository's issues, to tell whether a report of it comes from a newer
+-- build (FR-57).
+SELECT DISTINCT
+    coalesce(r.payload -> 'release' ->> 'version', '')::text AS version,
+    coalesce(r.payload -> 'release' ->> 'build', '')::text AS build
+FROM issues i
+JOIN report_deliveries d ON d.issue_id = i.id
+JOIN reports r ON r.id = d.report_id
+WHERE i.project_repository_id = $1
+  AND i.fingerprint = $2
+  AND r.payload -> 'release' IS NOT NULL;
 
 -- name: ListReportIssues :many
 -- The issues a report was delivered to, opened for it or grouped into.

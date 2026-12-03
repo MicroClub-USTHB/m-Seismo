@@ -108,4 +108,9 @@ type Opener interface {
 	// IsOpen reports whether the issue is still open, used for two-way
 	// status sync (FR-51) and regression detection (FR-57).
 	IsOpen(ctx context.Context, ref Ref) (bool, error)
+
+	// Reopen reopens a closed issue and adds labels to it, used when its
+	// bug comes back in a newer build (FR-57). Trackers without labels
+	// ignore them.
+	Reopen(ctx context.Context, ref Ref, labels []string) error
 }

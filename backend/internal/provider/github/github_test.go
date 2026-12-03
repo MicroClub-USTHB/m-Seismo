@@ -29,6 +29,8 @@ type fakeGitHub struct {
 	mu             sync.Mutex
 	createdBody    map[string]any
 	comments       []string
+	edits          []map[string]any
+	addedLabels    []string
 	milestoneCalls int
 	slowAttempts   int
 }
@@ -123,6 +125,22 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.comments = append(f.comments, string(b))
 		f.mu.Unlock()
 		writeJSON(w, http.StatusCreated, map[string]any{"id": 1})
+
+	case r.Method == http.MethodPatch && r.URL.Path == "/repos/octo-org/app/issues/7":
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		f.mu.Lock()
+		f.edits = append(f.edits, body)
+		f.mu.Unlock()
+		writeJSON(w, http.StatusOK, map[string]any{"number": 7, "state": "open"})
+
+	case r.Method == http.MethodPost && r.URL.Path == "/repos/octo-org/app/issues/7/labels":
+		var labels []string
+		_ = json.NewDecoder(r.Body).Decode(&labels)
+		f.mu.Lock()
+		f.addedLabels = append(f.addedLabels, labels...)
+		f.mu.Unlock()
+		writeJSON(w, http.StatusOK, []any{})
 
 	case r.Method == http.MethodGet && r.URL.Path == "/repos/octo-org/app/issues/7":
 		writeJSON(w, http.StatusOK, map[string]any{"number": 7, "state": "closed"})
@@ -311,5 +329,22 @@ func TestOpener(t *testing.T) {
 
 	if _, err := op.IsOpen(ctx, issue.Ref{ID: "garbage"}); err == nil {
 		t.Error("malformed ref accepted")
+	}
+
+	if err := op.Reopen(ctx, ref, []string{"regression", "release:1.4.0"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.edits) != 1 || fake.edits[0]["state"] != "open" || fake.edits[0]["state_reason"] != "reopened" || fake.edits[0]["labels"] != nil {
+		t.Errorf("reopen edit = %v; want state open, reason reopened, labels untouched", fake.edits)
+	}
+	if strings.Join(fake.addedLabels, ",") != "regression,release:1.4.0" {
+		t.Errorf("added labels = %v", fake.addedLabels)
+	}
+
+	if err := op.Reopen(ctx, ref, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.edits) != 2 || len(fake.addedLabels) != 2 {
+		t.Errorf("reopen without labels: edits %v, labels %v", fake.edits, fake.addedLabels)
 	}
 }

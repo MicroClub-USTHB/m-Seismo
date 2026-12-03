@@ -9,6 +9,14 @@ WHERE project_repository_id = $1 AND fingerprint = $2 AND state = 'open'
 ORDER BY created_at DESC
 LIMIT 1;
 
+-- name: GetLatestClosedIssueByFingerprint :one
+-- The bug's most recent issue closed on the tracker, for regression
+-- detection (FR-57).
+SELECT * FROM issues
+WHERE project_repository_id = $1 AND fingerprint = $2 AND state = 'closed'
+ORDER BY created_at DESC
+LIMIT 1;
+
 -- name: SetIssueState :exec
 UPDATE issues
 SET state = $2,
