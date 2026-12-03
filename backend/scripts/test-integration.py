@@ -130,7 +130,10 @@ def main():
                                 "SELECT (to_regclass('report_deliveries') IS NOT NULL)::int, (to_regclass('app_crash_providers') IS NOT NULL)::int"], capture=True).stdout.strip()
                 if tables() != "1|1":
                     raise RuntimeError("Upgrade skipped the Sentry table or lost report deliveries")
-                run([*upgrade, "down"], env=env)
+                # dbmate rolls back the newest migration first: undo the ones
+                # after the Sentry migration, then the Sentry migration.
+                for _ in [path for path in migrations if path.name > sentry_migration.name] + [sentry_migration]:
+                    run([*upgrade, "down"], env=env)
                 if tables() != "1|0":
                     raise RuntimeError("Rollback modified the existing delivery schema")
                 run([*upgrade, "up"], env=env)
