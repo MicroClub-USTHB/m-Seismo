@@ -199,3 +199,48 @@ func TestDartFrames(t *testing.T) {
 		t.Error("an async gap counts as a frame")
 	}
 }
+
+// Frames of two unrelated bugs, as the Dart VM prints them: both fail in
+// the JSON parser, more than topFrames deep, before reaching the app.
+func jsonFailure(app string) *ingest.Report {
+	return crash("android", "FlutterError", "",
+		"#0      _ChunkedJsonParser.fail (dart:convert-patch/convert_patch.dart:1467:5)",
+		"#1      _ChunkedJsonParser.parseNumber (dart:convert-patch/convert_patch.dart:1333:9)",
+		"#2      _ChunkedJsonParser.parse (dart:convert-patch/convert_patch.dart:935:22)",
+		"#3      _parseJson (dart:convert-patch/convert_patch.dart:35:10)",
+		"#4      JsonDecoder.convert (dart:convert/json.dart:641:36)",
+		"#5      JsonCodec.decode (dart:convert/json.dart:223:41)",
+		"#6      jsonDecode (dart:convert/json.dart:160:12)",
+		"#7      "+app,
+		"#8      main (dart:isolate-patch/isolate_patch.dart:314:19)")
+}
+
+func TestDartSDKFramesAreNotTheApps(t *testing.T) {
+	cart := jsonFailure("loadCart (package:shop/cart.dart:3:20)")
+	profile := jsonFailure("loadProfile (package:shop/profile.dart:4:23)")
+	if Fingerprint(cart) == Fingerprint(profile) {
+		t.Error("two bugs behind the Dart SDK frames grouped")
+	}
+	moved := jsonFailure("loadCart (package:shop/cart.dart:9:1)")
+	if Fingerprint(cart) != Fingerprint(moved) {
+		t.Error("a line change split one bug")
+	}
+
+	widgets := func(app string) *ingest.Report {
+		return crash("android", "FlutterError", "",
+			"#0      State.setState (package:flutter/src/widgets/framework.dart:1202:6)",
+			"#1      _rootRun (dart:async/zone.dart:1399:13)",
+			"#2      "+app)
+	}
+	if Fingerprint(widgets("_CartState.load (package:shop/cart.dart:40:5)")) == Fingerprint(widgets("_ProfileState.load (package:shop/profile.dart:22:5)")) {
+		t.Error("two bugs behind the Flutter frames grouped")
+	}
+}
+
+func TestDartOnlySystemFrames(t *testing.T) {
+	a := crash("android", "FlutterError", "", "#0      State.setState (package:flutter/src/widgets/framework.dart:1202:6)")
+	b := crash("android", "FlutterError", "", "#0      _rootRun (dart:async/zone.dart:1399:13)")
+	if Fingerprint(a) == "" || Fingerprint(a) == Fingerprint(b) {
+		t.Error("system frames are not used when there is nothing else")
+	}
+}
