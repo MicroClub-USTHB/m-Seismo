@@ -244,3 +244,41 @@ func TestDartOnlySystemFrames(t *testing.T) {
 		t.Error("system frames are not used when there is nothing else")
 	}
 }
+
+// An obfuscated Flutter trace: names are gone and the header changes on
+// every run, as does the address the code was loaded at.
+func obfuscated(pid, abs, virt string) *ingest.Report {
+	return crash("android", "FlutterError", "",
+		"*** *** *** *** *** *** *** *** *** *** *** *** *** *** *** ***",
+		"pid: "+pid+", tid: 4242, name 1.ui",
+		"os: android arch: arm64 comp: no sim: no",
+		"    #00 abs "+abs+" virt "+virt+" _kDartIsolateSnapshotInstructions+0x1a2b",
+		"    #01 abs "+abs+" virt 00000000001c0de0 _kDartIsolateSnapshotInstructions+0x1c0de0",
+		"    #02 abs "+abs+" virt 00000000000a1000 _kDartVMSnapshotInstructions+0xa1000")
+}
+
+func TestDartObfuscated(t *testing.T) {
+	first := obfuscated("1111", "00000072a1b2c3d4", "00000000001a2b3c")
+	if Fingerprint(first) == "" {
+		t.Fatal("no fingerprint")
+	}
+	second := obfuscated("2222", "00000075ffe2c3d4", "00000000001a2b3c")
+	if Fingerprint(first) != Fingerprint(second) {
+		t.Error("the same crash on another run not grouped")
+	}
+	if Fingerprint(obfuscated("1111", "00000072a1b2c3d4", "00000000001a2b99")) == Fingerprint(first) {
+		t.Error("two functions of one build grouped")
+	}
+
+	other := obfuscated("1111", "00000072a1b2c3d4", "00000000001a2b3c")
+	other.Release.Build = "43"
+	if Fingerprint(other) == Fingerprint(first) {
+		t.Error("addresses of another build grouped")
+	}
+
+	other = obfuscated("1111", "00000072a1b2c3d4", "00000000001a2b3c")
+	other.Release = nil
+	if fp := Fingerprint(other); fp != "" {
+		t.Errorf("no release: got fingerprint %q", fp)
+	}
+}
