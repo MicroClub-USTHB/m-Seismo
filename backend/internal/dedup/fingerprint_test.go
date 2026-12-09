@@ -245,38 +245,47 @@ func TestDartOnlySystemFrames(t *testing.T) {
 	}
 }
 
-// An obfuscated Flutter trace: names are gone and the header changes on
-// every run, as does the address the code was loaded at.
-func obfuscated(pid, abs, virt string) *ingest.Report {
-	return crash("android", "FlutterError", "",
+// An obfuscated Flutter trace, as a release build prints it
+// (--obfuscate --split-debug-info). The header and the addresses change
+// on every run; the offsets after the symbol do not.
+func obfuscated(pid, base string, offsets ...string) *ingest.Report {
+	frames := []string{
 		"*** *** *** *** *** *** *** *** *** *** *** *** *** *** *** ***",
-		"pid: "+pid+", tid: 4242, name 1.ui",
-		"os: android arch: arm64 comp: no sim: no",
-		"    #00 abs "+abs+" virt "+virt+" _kDartIsolateSnapshotInstructions+0x1a2b",
-		"    #01 abs "+abs+" virt 00000000001c0de0 _kDartIsolateSnapshotInstructions+0x1c0de0",
-		"    #02 abs "+abs+" virt 00000000000a1000 _kDartVMSnapshotInstructions+0xa1000")
+		"pid: " + pid + ", tid: 8439732416, name io.flutter.platform",
+		"os: macos arch: arm64 comp: no sim: no",
+		"build_id: 'b163fc9a021a373fa6d0efb5da12e35e'",
+		"isolate_dso_base: " + base + ", vm_dso_base: " + base,
+		"isolate_instructions: " + base + "ec40, vm_instructions: " + base + "0440",
+	}
+	for i, o := range offsets {
+		frames = append(frames, fmt.Sprintf("    #%02d abs 000000011%s%s _kDartIsolateSnapshotInstructions+0x%s", i, base[len(base)-4:], o[len(o)-3:], o))
+	}
+	frames = append(frames, "    #99 abs 0000000119000000 _kDartVMSnapshotInstructions+0x1")
+	return crash("macos", "FlutterError", "", frames...)
 }
 
 func TestDartObfuscated(t *testing.T) {
-	first := obfuscated("1111", "00000072a1b2c3d4", "00000000001a2b3c")
+	cart := []string{"39cd3", "39c9f", "460e3", "39cef", "46e73", "17417"}
+	first := obfuscated("46659", "119514000", cart...)
 	if Fingerprint(first) == "" {
 		t.Fatal("no fingerprint")
 	}
-	second := obfuscated("2222", "00000075ffe2c3d4", "00000000001a2b3c")
-	if Fingerprint(first) != Fingerprint(second) {
+	if Fingerprint(obfuscated("46663", "119084000", cart...)) != Fingerprint(first) {
 		t.Error("the same crash on another run not grouped")
 	}
-	if Fingerprint(obfuscated("1111", "00000072a1b2c3d4", "00000000001a2b99")) == Fingerprint(first) {
+
+	profile := append([]string{"39c83", "39c4f"}, cart[2:]...)
+	if Fingerprint(obfuscated("46659", "119514000", profile...)) == Fingerprint(first) {
 		t.Error("two functions of one build grouped")
 	}
 
-	other := obfuscated("1111", "00000072a1b2c3d4", "00000000001a2b3c")
+	other := obfuscated("46659", "119514000", cart...)
 	other.Release.Build = "43"
 	if Fingerprint(other) == Fingerprint(first) {
-		t.Error("addresses of another build grouped")
+		t.Error("offsets of another build grouped")
 	}
 
-	other = obfuscated("1111", "00000072a1b2c3d4", "00000000001a2b3c")
+	other = obfuscated("46659", "119514000", cart...)
 	other.Release = nil
 	if fp := Fingerprint(other); fp != "" {
 		t.Errorf("no release: got fingerprint %q", fp)

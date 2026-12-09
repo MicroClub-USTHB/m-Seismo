@@ -51,7 +51,7 @@ var (
 	lineNumber = regexp.MustCompile(`:\d+(:\d+)?\b`)
 	number     = regexp.MustCompile(`\d+`)
 	// "abs 000000725f1a2b3c" in an obfuscated Dart frame: where the code
-	// was loaded this run. The "virt" address next to it stays.
+	// was loaded this run.
 	absAddress = regexp.MustCompile(`\babs [0-9a-fA-F]+\s*`)
 
 	// A frame that isn't the app's: "0   CoreFoundation  0x... ..." on iOS,
@@ -152,6 +152,12 @@ func hasName(f string) bool {
 // withOffset is a frame without its index and address. Its offset stays:
 // in a stack without names, that is what tells two functions apart.
 func withOffset(f string) string {
+	if strings.Contains(f, "SnapshotInstructions") {
+		// "abs 0000000119558913 _kDartIsolateSnapshotInstructions+0x39cd3":
+		// the address moves per run, the offset after the symbol is the
+		// function.
+		return oneLine(absAddress.ReplaceAllString(frameIndex.ReplaceAllString(oneLine(f), ""), ""))
+	}
 	return oneLine(hexNumber.ReplaceAllString(absAddress.ReplaceAllString(frameIndex.ReplaceAllString(oneLine(f), ""), ""), ""))
 }
 
