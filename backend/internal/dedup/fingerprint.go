@@ -41,9 +41,12 @@ const noStackTrace = "(no stack trace available)"
 
 var (
 	// "12  MyApp  0x0000000104a2c3f4 -[Checkout pay:] + 120" on iOS.
-	frameIndex  = regexp.MustCompile(`^\d+\s+`)
+	frameIndex  = regexp.MustCompile(`^#?\d+\s+`)
 	hexNumber   = regexp.MustCompile(`0x[0-9a-fA-F]+`)
 	frameOffset = regexp.MustCompile(`\s\+\s*\d+$`)
+	// "#3      Cart.load (package:shop/cart.dart:40:5)" in Dart.
+	dartFrame = regexp.MustCompile(`^#\d+\s`)
+
 	// "Checkout.kt:88)" on Android, "Checkout.swift:88:12" elsewhere.
 	lineNumber = regexp.MustCompile(`:\d+(:\d+)?\b`)
 	number     = regexp.MustCompile(`\d+`)
@@ -72,7 +75,13 @@ func Fingerprint(r *ingest.Report) string {
 	parts := []string{version, r.Platform, strings.TrimSpace(c.Type)}
 	var all, app, offsets []string
 	named := false
+	dart := isDart(c.StackTrace)
 	for _, f := range c.StackTrace {
+		if dart && !dartFrame.MatchString(oneLine(f)) {
+			// "<asynchronous suspension>", or a header of an obfuscated
+			// trace: it says nothing about the bug and changes per run.
+			continue
+		}
 		n := normalizeFrame(f)
 		if n == "" || n == noStackTrace {
 			continue
@@ -104,6 +113,17 @@ func Fingerprint(r *ingest.Report) string {
 
 	sum := sha256.Sum256([]byte(strings.Join(parts, "\n")))
 	return hex.EncodeToString(sum[:])
+}
+
+// isDart reports whether the stack is a Dart one, whose frames start
+// with "#N".
+func isDart(stack []string) bool {
+	for _, f := range stack {
+		if dartFrame.MatchString(oneLine(f)) {
+			return true
+		}
+	}
+	return false
 }
 
 func top(frames []string) []string {

@@ -186,3 +186,16 @@ func TestNotGrouped(t *testing.T) {
 		}
 	}
 }
+
+func TestDartFrames(t *testing.T) {
+	a := crash("android", "FlutterError", "", "#0      Cart.total (package:shop/cart.dart:10:3)")
+	b := crash("android", "FlutterError", "", "#12     Cart.total (package:shop/cart.dart:14:9)")
+	if Fingerprint(a) != Fingerprint(b) {
+		t.Error("frame index and line numbers are not ignored")
+	}
+
+	gap := crash("android", "FlutterError", "", "#0      Cart.total (package:shop/cart.dart:10:3)", "<asynchronous suspension>")
+	if Fingerprint(gap) != Fingerprint(a) {
+		t.Error("an async gap counts as a frame")
+	}
+}
