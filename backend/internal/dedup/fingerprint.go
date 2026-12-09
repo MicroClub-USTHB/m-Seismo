@@ -31,7 +31,7 @@ import (
 
 // version is part of every fingerprint, so changing how they are made
 // can't group old and new reports by accident.
-const version = "v1"
+const version = "v2"
 
 // topFrames is how many frames of the app count.
 const topFrames = 5
