@@ -856,3 +856,67 @@ func TestProcess_GracefulDegradation(t *testing.T) {
 		}
 	})
 }
+
+// fakeSymbols stands in for the symbol files of one build: it gives the
+// obfuscated frame its real name, whichever line of the method it is.
+type fakeSymbols struct{ calls int }
+
+func (f *fakeSymbols) Symbolicate(_ context.Context, _ uuid.UUID, r *ingest.Report) bool {
+	f.calls++
+	if r.Crash == nil {
+		return false
+	}
+	for i, frame := range r.Crash.StackTrace {
+		r.Crash.StackTrace[i] = strings.Replace(frame, "a.b.c.a(SourceFile", "com.example.ProfileFragment.onResume(ProfileFragment.kt", 1)
+	}
+	return true
+}
+
+func obfuscatedCrashReport(t *testing.T, q *fakeQueries, build, line string) {
+	t.Helper()
+	payload, _ := json.Marshal(map[string]any{
+		"platform": "android",
+		"trigger":  "crash",
+		"release":  map[string]string{"version": "2.3.1", "build": build},
+		"crash": map[string]any{
+			"type":        "java.lang.IllegalStateException",
+			"reason":      "Fragment not attached",
+			"stack_trace": []string{"a.b.c.a(SourceFile:" + line + ")"},
+		},
+	})
+	q.report = &db.Report{ID: uuid.New(), AppID: q.report.AppID, ReportID: uuid.New(), InstallationID: uuid.New(), Payload: payload}
+}
+
+func TestProcessWritesAndGroupsOnTheReadableTrace(t *testing.T) {
+	q, is, p := newFixture(t, 1)
+	symbols := &fakeSymbols{}
+	WithSymbolicator(symbols)(p)
+
+	obfuscatedCrashReport(t, q, "87", "2")
+	if err := p.Process(context.Background(), q.report.ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(is.drafts) != 1 {
+		t.Fatalf("opened %d issues, want 1", len(is.drafts))
+	}
+	body := is.drafts[0].Body
+	if !strings.Contains(body, "com.example.ProfileFragment.onResume(ProfileFragment.kt:2)") {
+		t.Errorf("the issue does not show the readable frame:\n%s", body)
+	}
+	if strings.Contains(body, "a.b.c.a(SourceFile") {
+		t.Errorf("the issue still shows the obfuscated frame:\n%s", body)
+	}
+
+	// The same bug in another build, on another line of the method, joins
+	// the first issue: both are grouped on the method's real name.
+	obfuscatedCrashReport(t, q, "88", "3")
+	if err := p.Process(context.Background(), q.report.ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(is.drafts) != 1 || len(is.comments) != 1 {
+		t.Errorf("opened %d issues and added %d comments, want 1 and 1", len(is.drafts), len(is.comments))
+	}
+	if symbols.calls != 2 {
+		t.Errorf("Symbolicate called %d times, want once per report", symbols.calls)
+	}
+}
