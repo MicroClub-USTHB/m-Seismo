@@ -154,6 +154,13 @@ type AttachmentsConfig struct {
 	LinkTTL time.Duration
 }
 
+// SymbolsConfig controls the debug files owners upload to make crash traces
+// readable (FR-45).
+type SymbolsConfig struct {
+	// MaxUploadMB is the largest file accepted, in megabytes.
+	MaxUploadMB int
+}
+
 // RetentionConfig controls the daily sweep that deletes reports older than
 // their app's retention period.
 type RetentionConfig struct {
@@ -211,6 +218,7 @@ type Config struct {
 	Ingest         IngestConfig
 	Worker         WorkerConfig
 	Attachments    AttachmentsConfig
+	Symbols        SymbolsConfig
 	Retention      RetentionConfig
 	Coordinator    CoordinatorConfig
 	CrashProviders CrashProvidersConfig

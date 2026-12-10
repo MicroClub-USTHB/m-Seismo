@@ -116,6 +116,9 @@ func Load(configPath string) (*Config, error) {
 		Attachments: AttachmentsConfig{
 			LinkTTL: v.GetDuration("attachments.link_ttl"),
 		},
+		Symbols: SymbolsConfig{
+			MaxUploadMB: v.GetInt("symbols.max_upload_mb"),
+		},
 		Retention: RetentionConfig{
 			DefaultDays: v.GetInt("retention.default_days"),
 		},
@@ -194,6 +197,9 @@ func (c *Config) validate() error {
 	}
 	if c.Attachments.LinkTTL <= 0 {
 		return fmt.Errorf("attachments.link_ttl must be positive")
+	}
+	if c.Symbols.MaxUploadMB <= 0 {
+		return fmt.Errorf("symbols.max_upload_mb must be positive")
 	}
 	if err := c.Coordinator.validate(c.Env); err != nil {
 		return err

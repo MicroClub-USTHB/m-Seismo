@@ -71,6 +71,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("retention.default_days", 90)
 
 	v.SetDefault("attachments.link_ttl", "168h")
+	v.SetDefault("symbols.max_upload_mb", 100)
 
 	v.SetDefault("coordinator.enabled", false)
 	v.SetDefault("coordinator.addr", ":9443")
