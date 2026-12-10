@@ -1,0 +1,32 @@
+meta {
+  name: Upload Symbol File
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/apps/{{appId}}/symbols
+  body: multipartForm
+  auth: inherit
+}
+
+body:multipart-form {
+  kind: proguard
+  version: 2.4.0
+  build: 412
+  file: @file(mapping.txt)
+}
+
+docs {
+  201 with the stored file (id, kind, version, build, name, size,
+  created_at). `kind` is `proguard` for an Android R8/ProGuard
+  `mapping.txt`, or `dsym` for a zipped iOS `.dSYM` bundle (the DWARF file
+  inside it is accepted too). `build` is optional: without it the file is
+  used for every build of the version that has no file of its own.
+
+  Uploading again for the same kind, version and build replaces the file.
+
+  422 when a field is missing, the file can't be read as what `kind` says,
+  or it is larger than `symbols.max_upload_mb` (100 MB by default). 404
+  when the app isn't the caller's.
+}
