@@ -91,3 +91,25 @@ is opened with the trace the SDK sent.
 - The last few parsed files are kept in memory. A large mapping file or
   dSYM costs a few seconds and its size in memory the first time a report
   of its build comes in.
+
+## Still to do
+
+- Try a Flutter release build of Android and iOS. The Dart translation was
+  checked on a macOS build, whose symbols file has no build id, so that
+  check is only tested on made-up values.
+- Run a Flutter app through the whole path, from the SDK to an issue on a
+  real tracker.
+- Measure the Dart line lookup on a large app: each frame scans the line
+  program of its unit.
+- Check the dSYM reader for the race the Dart reader had: parsed files are
+  shared by the reports of a build, and `debug/dwarf` isn't safe for that.
+- Send the binary's UUID from the iOS SDK and match dSYMs on it, not on the
+  version.
+- An upload key for CI, so a release pipeline can upload without an owner
+  token.
+- Minor findings of the review of the R8 and dSYM readers: the size limit
+  is checked on the body and not on the file, ownership is checked after the
+  file is read, a line is invented when none of the mapping's ranges holds
+  it, `Caused by:` lines stay obfuscated, and the parsed-file cache is FIFO
+  and can hold a replaced file.
+
