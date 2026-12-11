@@ -133,6 +133,24 @@ CREATE TABLE public.app_projects (
 
 
 --
+-- Name: app_symbol_files; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.app_symbol_files (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    app_id uuid NOT NULL,
+    kind text NOT NULL,
+    version text NOT NULL,
+    build text DEFAULT ''::text NOT NULL,
+    name text NOT NULL,
+    size bigint NOT NULL,
+    data bytea NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT app_symbol_files_kind_check CHECK ((kind = ANY (ARRAY['proguard'::text, 'dsym'::text])))
+);
+
+
+--
 -- Name: app_tracker_credentials; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -414,6 +432,22 @@ ALTER TABLE ONLY public.app_projects
 
 ALTER TABLE ONLY public.app_tracker_credentials
     ADD CONSTRAINT app_tracker_credentials_app_id_tracker_key UNIQUE (app_id, tracker);
+
+
+--
+-- Name: app_symbol_files app_symbol_files_app_id_kind_version_build_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_symbol_files
+    ADD CONSTRAINT app_symbol_files_app_id_kind_version_build_key UNIQUE (app_id, kind, version, build);
+
+
+--
+-- Name: app_symbol_files app_symbol_files_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_symbol_files
+    ADD CONSTRAINT app_symbol_files_pkey PRIMARY KEY (id);
 
 
 --
@@ -766,6 +800,14 @@ ALTER TABLE ONLY public.app_projects
 
 
 --
+-- Name: app_symbol_files app_symbol_files_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_symbol_files
+    ADD CONSTRAINT app_symbol_files_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
 -- Name: app_tracker_credentials app_tracker_credentials_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -964,4 +1006,5 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20261030180000'),
     ('20261031090000'),
     ('20261114100000'),
-    ('20261124234500');
+    ('20261124234500'),
+    ('20261210100000');

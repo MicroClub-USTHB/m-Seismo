@@ -117,8 +117,19 @@ type TrackerLookup interface {
 	GetIssueTarget(ctx context.Context, arg db.GetIssueTargetParams) (db.GetIssueTargetRow, error)
 }
 
+// Symbolicator makes the crash trace of a report readable when the app has
+// a debug file for the report's build. Implemented by *symbols.Service.
+type Symbolicator interface {
+	Symbolicate(ctx context.Context, appID uuid.UUID, r *ingest.Report) bool
+}
+
 // ProcessorOption configures optional processor dependencies.
 type ProcessorOption func(*Processor)
+
+// WithSymbolicator configures the translation of crash traces.
+func WithSymbolicator(s Symbolicator) ProcessorOption {
+	return func(p *Processor) { p.symbols = s }
+}
 
 // WithObservability configures the observability configuration provider.
 func WithObservability(obs ObservabilityConfig) ProcessorOption {
@@ -152,6 +163,8 @@ type Processor struct {
 	releases ReleaseCorrelator
 	trackers TrackerLookup
 	triager  Triager
+	// symbols is optional: without it a trace stays as the SDK sent it.
+	symbols Symbolicator
 	// lookups is optional: without it, a crash Crashlytics doesn't have
 	// yet is never looked for again.
 	lookups CrashLookups
@@ -211,6 +224,13 @@ func (p *Processor) Process(ctx context.Context, id uuid.UUID) error {
 	var r ingest.Report
 	if err := json.Unmarshal(row.Payload, &r); err != nil {
 		return permanent(fmt.Errorf("decode report %s: %w", id, err))
+	}
+
+	// First of all, so that routing, the issue and the fingerprint all work
+	// from the readable trace. A stripped build then groups on its function
+	// names like any other, across builds.
+	if p.symbols != nil && p.symbols.Symbolicate(ctx, row.AppID, &r) {
+		slog.InfoContext(ctx, "crash trace translated with the build's symbol file", "report", id)
 	}
 
 	routes, err := p.router.Routes(ctx, routing.FactsOf(row.AppID, &r))

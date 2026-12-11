@@ -1,0 +1,16 @@
+meta {
+  name: List Symbol Files
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/apps/{{appId}}/symbols
+  body: none
+  auth: inherit
+}
+
+docs {
+  200 with the app's symbol files, newest first. The files' content is
+  never returned.
+}

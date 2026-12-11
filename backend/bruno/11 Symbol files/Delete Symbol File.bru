@@ -1,0 +1,17 @@
+meta {
+  name: Delete Symbol File
+  type: http
+  seq: 3
+}
+
+delete {
+  url: {{baseUrl}}/apps/{{appId}}/symbols/{{symbolFileId}}
+  body: none
+  auth: inherit
+}
+
+docs {
+  204. Reports of that build that come in afterwards keep the trace the
+  SDK sent. Issues already opened are not changed. 404 when the file isn't
+  one of this app's.
+}

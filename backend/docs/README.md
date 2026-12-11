@@ -20,6 +20,7 @@ See [crash-providers.md](crash-providers.md) for per-app Sentry/Crashlytics sele
 | 7 | [worker.md](worker.md) | see how an accepted report becomes an issue: the queue, retries and idempotency |
 | 8 | [routing.md](routing.md) | see how routing rules pick each issue's repository, labels, assignees and milestone |
 | 9 | [coordinator.md](coordinator.md) | see how the log coordinator attaches and how the worker gets server logs from any instance |
+| | [symbols.md](symbols.md) | upload a build's mapping file or dSYM, and see how a crash trace gets its file names and line numbers back |
 | 10 | [../bruno](../bruno) | look up or run an endpoint: a Bruno collection with the body, responses and errors of each route |
 | 11 | [files.md](files.md) | find out what a specific file does |
 | 12 | [extending.md](extending.md) | add a tracker, a resource, a query or a setting |

@@ -27,6 +27,7 @@ import (
 	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/retention"
 	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/routing"
 	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/secrets"
+	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/symbols"
 	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/worker"
 )
 
@@ -61,6 +62,7 @@ func Options() fx.Option {
 		crashprovider.Module,
 		observability.Module,
 		release.Module,
+		symbols.Module,
 		worker.Module,
 	)
 }
