@@ -272,7 +272,7 @@ func imageNamed(images []*debugImage, module string) *debugImage {
 // symbol to count from, so the offset is from the start of the binary; the
 // frame then repeats the binary's name or shows where it was loaded.
 func (img *debugImage) address(module, symbol string, offset uint64) (uint64, bool) {
-	if symbol == module || strings.HasPrefix(symbol, "0x") || strings.TrimLeft(symbol, "_") == "mh_execute_header" {
+	if img.name != "" && (symbol == module || strings.HasPrefix(symbol, "0x") || strings.TrimLeft(symbol, "_") == "mh_execute_header") {
 		return img.textAddr + offset, true
 	}
 	for _, name := range []string{symbol, "_" + symbol} {

@@ -14,7 +14,7 @@ One file per build of an app:
 | Platform | `kind` | File |
 |---|---|---|
 | Android | `proguard` | `mapping.txt`, which R8 writes to `app/build/outputs/mapping/<variant>/` |
-| iOS | `dsym` | The `.dSYM` bundle of the build, zipped. The DWARF file inside it (`Contents/Resources/DWARF/<binary>`) works too |
+| iOS | `dsym` | The `.dSYM` bundle of the build, zipped. The DWARF file inside it (`Contents/Resources/DWARF/<binary>`) works too, but it has no binary name, so only frames that carry a symbol are translated, not stripped ones: zip the bundle for those |
 
 ```sh
 curl -X POST "$BASE/api/v1/apps/$APP_ID/symbols" \

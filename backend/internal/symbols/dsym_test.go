@@ -171,10 +171,29 @@ func TestOpenDSYMAcceptsTheDWARFFileAlone(t *testing.T) {
 	if err != nil {
 		t.Fatalf("openDSYM: %v", err)
 	}
-	pay := images[0].symbols["main.pay"]
-	frame := fmt.Sprintf("0   Whatever   0x0000000104a2c3f4 Whatever + %d", pay-images[0].textAddr+8)
-	if got, ok := symbolicateFrame(images, frame); !ok || !strings.Contains(got, "main.pay (main.go:") {
+	// With no name to check, a frame is translated by its symbol.
+	got, ok := symbolicateFrame(images, "0   Whatever   0x0000000104a2c3f4 main.pay + 8")
+	if !ok || !strings.Contains(got, "main.pay (main.go:") {
 		t.Errorf("symbolicateFrame = %q, %v; want main.pay in main.go", got, ok)
+	}
+}
+
+// A frame of the system must not be moved into the app's code, which is
+// what an offset from the start of a binary with no name would do.
+func TestDWARFFileAloneLeavesSystemFramesAlone(t *testing.T) {
+	images, err := openDSYM(buildTestBinary(t))
+	if err != nil {
+		t.Fatalf("openDSYM: %v", err)
+	}
+	pay := images[0].symbols["main.pay"]
+	for _, frame := range []string{
+		fmt.Sprintf("3   libsystem_kernel.dylib   0x00000001a0c3f4a4 libsystem_kernel.dylib + %d", pay-images[0].textAddr+8),
+		fmt.Sprintf("4   UIKitCore   0x00000001a0c3f4a4 0x1a0c00000 + %d", pay-images[0].textAddr+8),
+		"5   CoreFoundation   0x00000001a0c3f4a4 __CFRunLoopRun + 2000",
+	} {
+		if got, ok := symbolicateFrame(images, frame); ok || got != frame {
+			t.Errorf("symbolicateFrame(%q) = %q, %v; want it left alone", frame, got, ok)
+		}
 	}
 }
 
