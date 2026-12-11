@@ -186,3 +186,161 @@ func TestNotGrouped(t *testing.T) {
 		}
 	}
 }
+
+func TestDartFrames(t *testing.T) {
+	a := crash("android", "FlutterError", "", "#0      Cart.total (package:shop/cart.dart:10:3)")
+	b := crash("android", "FlutterError", "", "#12     Cart.total (package:shop/cart.dart:14:9)")
+	if Fingerprint(a) != Fingerprint(b) {
+		t.Error("frame index and line numbers are not ignored")
+	}
+
+	gap := crash("android", "FlutterError", "", "#0      Cart.total (package:shop/cart.dart:10:3)", "<asynchronous suspension>")
+	if Fingerprint(gap) != Fingerprint(a) {
+		t.Error("an async gap counts as a frame")
+	}
+}
+
+// Frames of two unrelated bugs, as the Dart VM prints them: both fail in
+// the JSON parser, more than topFrames deep, before reaching the app.
+func jsonFailure(app string) *ingest.Report {
+	return crash("android", "FlutterError", "",
+		"#0      _ChunkedJsonParser.fail (dart:convert-patch/convert_patch.dart:1467:5)",
+		"#1      _ChunkedJsonParser.parseNumber (dart:convert-patch/convert_patch.dart:1333:9)",
+		"#2      _ChunkedJsonParser.parse (dart:convert-patch/convert_patch.dart:935:22)",
+		"#3      _parseJson (dart:convert-patch/convert_patch.dart:35:10)",
+		"#4      JsonDecoder.convert (dart:convert/json.dart:641:36)",
+		"#5      JsonCodec.decode (dart:convert/json.dart:223:41)",
+		"#6      jsonDecode (dart:convert/json.dart:160:12)",
+		"#7      "+app,
+		"#8      main (dart:isolate-patch/isolate_patch.dart:314:19)")
+}
+
+func TestDartSDKFramesAreNotTheApps(t *testing.T) {
+	cart := jsonFailure("loadCart (package:shop/cart.dart:3:20)")
+	profile := jsonFailure("loadProfile (package:shop/profile.dart:4:23)")
+	if Fingerprint(cart) == Fingerprint(profile) {
+		t.Error("two bugs behind the Dart SDK frames grouped")
+	}
+	moved := jsonFailure("loadCart (package:shop/cart.dart:9:1)")
+	if Fingerprint(cart) != Fingerprint(moved) {
+		t.Error("a line change split one bug")
+	}
+
+	widgets := func(app string) *ingest.Report {
+		return crash("android", "FlutterError", "",
+			"#0      State.setState (package:flutter/src/widgets/framework.dart:1202:6)",
+			"#1      _rootRun (dart:async/zone.dart:1399:13)",
+			"#2      "+app)
+	}
+	if Fingerprint(widgets("_CartState.load (package:shop/cart.dart:40:5)")) == Fingerprint(widgets("_ProfileState.load (package:shop/profile.dart:22:5)")) {
+		t.Error("two bugs behind the Flutter frames grouped")
+	}
+}
+
+func TestDartOnlySystemFrames(t *testing.T) {
+	a := crash("android", "FlutterError", "", "#0      State.setState (package:flutter/src/widgets/framework.dart:1202:6)")
+	b := crash("android", "FlutterError", "", "#0      _rootRun (dart:async/zone.dart:1399:13)")
+	if Fingerprint(a) == "" || Fingerprint(a) == Fingerprint(b) {
+		t.Error("system frames are not used when there is nothing else")
+	}
+}
+
+// An obfuscated Flutter trace, as a release build prints it
+// (--obfuscate --split-debug-info). The header and the addresses change
+// on every run; the offsets after the symbol do not.
+func obfuscated(pid, base string, offsets ...string) *ingest.Report {
+	frames := []string{
+		"*** *** *** *** *** *** *** *** *** *** *** *** *** *** *** ***",
+		"pid: " + pid + ", tid: 8439732416, name io.flutter.platform",
+		"os: macos arch: arm64 comp: no sim: no",
+		"build_id: 'b163fc9a021a373fa6d0efb5da12e35e'",
+		"isolate_dso_base: " + base + ", vm_dso_base: " + base,
+		"isolate_instructions: " + base + "ec40, vm_instructions: " + base + "0440",
+	}
+	for i, o := range offsets {
+		frames = append(frames, fmt.Sprintf("    #%02d abs 000000011%s%s _kDartIsolateSnapshotInstructions+0x%s", i, base[len(base)-4:], o[len(o)-3:], o))
+	}
+	frames = append(frames, "    #99 abs 0000000119000000 _kDartVMSnapshotInstructions+0x1")
+	return crash("macos", "FlutterError", "", frames...)
+}
+
+func TestDartObfuscated(t *testing.T) {
+	cart := []string{"39cd3", "39c9f", "460e3", "39cef", "46e73", "17417"}
+	first := obfuscated("46659", "119514000", cart...)
+	if Fingerprint(first) == "" {
+		t.Fatal("no fingerprint")
+	}
+	if Fingerprint(obfuscated("46663", "119084000", cart...)) != Fingerprint(first) {
+		t.Error("the same crash on another run not grouped")
+	}
+
+	profile := append([]string{"39c83", "39c4f"}, cart[2:]...)
+	if Fingerprint(obfuscated("46659", "119514000", profile...)) == Fingerprint(first) {
+		t.Error("two functions of one build grouped")
+	}
+
+	other := obfuscated("46659", "119514000", cart...)
+	other.Release.Build = "43"
+	if Fingerprint(other) == Fingerprint(first) {
+		t.Error("offsets of another build grouped")
+	}
+
+	other = obfuscated("46659", "119514000", cart...)
+	other.Release = nil
+	if fp := Fingerprint(other); fp != "" {
+		t.Errorf("no release: got fingerprint %q", fp)
+	}
+}
+
+func TestDartAddressFrames(t *testing.T) {
+	// A frame of the engine in an obfuscated trace has no
+	// "_kDartIsolateSnapshotInstructions", but it is as nameless.
+	trace := func(engine string) *ingest.Report {
+		return crash("macos", "FlutterError", "",
+			"    #00 abs 0000000119558913 _kDartIsolateSnapshotInstructions+0x39cd3",
+			"    #01 abs 00000001195588df "+engine)
+	}
+	a, b := trace("libflutter.so+0x1234"), trace("libflutter.so+0x9999")
+	if Fingerprint(a) == "" || Fingerprint(a) == Fingerprint(b) {
+		t.Error("offsets of an engine frame are lost")
+	}
+	moved := trace("libflutter.so+0x1234")
+	moved.Crash.StackTrace[0] = "    #00 abs 0000000100000000 _kDartIsolateSnapshotInstructions+0x39cd3"
+	moved.Crash.StackTrace[1] = "    #01 abs 0000000100000010 libflutter.so+0x1234"
+	if Fingerprint(a) != Fingerprint(moved) {
+		t.Error("the load address of another run splits one bug")
+	}
+}
+
+func TestAbsIsOnlyAnAddressInDart(t *testing.T) {
+	a := crash("android", "E", "", "at com.shop.Money.abs add(Money.kt:3)")
+	b := crash("android", "E", "", "at com.shop.Money.abs sub(Money.kt:3)")
+	if Fingerprint(a) == Fingerprint(b) {
+		t.Error("text after \"abs\" in a non-Dart frame is removed")
+	}
+}
+
+func TestDartTraceKeepsNativeFrames(t *testing.T) {
+	dart := "#0      Cart.pay (package:shop/cart.dart:10:3)"
+	a := crash("android", "FlutterError", "", dart, "at com.shop.MainActivity.onMethodCall(MainActivity.kt:40)")
+	b := crash("android", "FlutterError", "", dart, "at com.shop.PayPlugin.onMethodCall(PayPlugin.kt:12)")
+	if Fingerprint(a) == Fingerprint(b) {
+		t.Error("native frames of a Dart trace are dropped")
+	}
+}
+
+func TestFlutterSDKPackages(t *testing.T) {
+	for _, pkg := range []string{"flutter_localizations", "flutter_web_plugins", "flutter_driver", "flutter_test"} {
+		// More frames of the SDK than topFrames, before the app.
+		trace := func(app string) *ingest.Report {
+			var frames []string
+			for i := 0; i < topFrames; i++ {
+				frames = append(frames, fmt.Sprintf("#%d      Foo.bar%d (package:%s/src/x.dart:1:1)", i, i, pkg))
+			}
+			return crash("android", "FlutterError", "", append(frames, "#5      "+app)...)
+		}
+		if Fingerprint(trace("Cart.pay (package:shop/cart.dart:10:3)")) == Fingerprint(trace("Profile.load (package:shop/profile.dart:5:3)")) {
+			t.Errorf("%s: its frames count as the app's", pkg)
+		}
+	}
+}
