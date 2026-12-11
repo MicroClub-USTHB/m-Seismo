@@ -140,6 +140,27 @@ func (ns NullTracker) Value() (driver.Value, error) {
 	return string(ns.Tracker), nil
 }
 
+type AlertDestination struct {
+	ID                 uuid.UUID `json:"id"`
+	ProjectID          uuid.UUID `json:"project_id"`
+	Kind               string    `json:"kind"`
+	Name               string    `json:"name"`
+	UrlCiphertext      []byte    `json:"url_ciphertext"`
+	UrlHost            string    `json:"url_host"`
+	Events             []string  `json:"events"`
+	SpikeThreshold     int32     `json:"spike_threshold"`
+	SpikeWindowMinutes int32     `json:"spike_window_minutes"`
+	Enabled            bool      `json:"enabled"`
+	CreatedAt          time.Time `json:"created_at"`
+	UpdatedAt          time.Time `json:"updated_at"`
+}
+
+type AlertSpike struct {
+	AlertDestinationID uuid.UUID `json:"alert_destination_id"`
+	IssueID            uuid.UUID `json:"issue_id"`
+	AlertedAt          time.Time `json:"alerted_at"`
+}
+
 type App struct {
 	ID            uuid.UUID   `json:"id"`
 	OwnerID       uuid.UUID   `json:"owner_id"`
