@@ -7,8 +7,10 @@ import (
 	"context"
 	"io/fs"
 	"os"
+	"path"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/apperr"
@@ -57,8 +59,12 @@ func lines(t *testing.T, name string) []string {
 
 var indexOnly = regexp.MustCompile(`^#\d+\s+`)
 
-// frames keeps the frames of a printed trace, without their index and with
-// the file as dartURI writes it, so the two can be compared.
+var fileLine = regexp.MustCompile(`^(.*?)(:\d+(?::\d+)?)?$`)
+
+// frames keeps the frames of a printed trace as "function (file:line:col)",
+// without their index and with the file's name only: the paths themselves
+// are tested apart (TestDartURI), so a mistake in one can't hide in the
+// other.
 func frames(stack []string) []string {
 	var out []string
 	for _, l := range stack {
@@ -68,12 +74,8 @@ func frames(stack []string) []string {
 		}
 		l = indexOnly.ReplaceAllString(l, "")
 		if i := strings.Index(l, " ("); i >= 0 && strings.HasSuffix(l, ")") {
-			inner := l[i+2 : len(l)-1]
-			file, rest := inner, ""
-			if m := regexp.MustCompile(`^(.*?)(:\d+(?::\d+)?)?$`).FindStringSubmatch(inner); m != nil {
-				file, rest = m[1], m[2]
-			}
-			l = l[:i] + " (" + dartURI(file) + rest + ")"
+			m := fileLine.FindStringSubmatch(l[i+2 : len(l)-1])
+			l = l[:i] + " (" + path.Base(m[1]) + m[2] + ")"
 		}
 		out = append(out, l)
 	}
@@ -267,5 +269,76 @@ func TestDartFingerprintAfterTranslation(t *testing.T) {
 	}
 	if dedup.Fingerprint(cart) != dedup.Fingerprint(report("throw-cart", "8")) {
 		t.Error("the same bug of another build is another issue")
+	}
+}
+
+// The parsed file of a build is shared by the reports being processed
+// together. Run with -race.
+func TestDartImageIsSafeForConcurrentUse(t *testing.T) {
+	images := loadDartFixture(t)
+	traces := [][]string{lines(t, "json-cart.trace"), lines(t, "throw-profile.trace"), lines(t, "async-pay.trace")}
+
+	var wg sync.WaitGroup
+	for g := 0; g < 16; g++ {
+		wg.Add(1)
+		go func(g int) {
+			defer wg.Done()
+			for i := 0; i < 20; i++ {
+				if _, changed := symbolicateDart(images, traces[(g+i)%len(traces)]); !changed {
+					t.Error("not translated")
+					return
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
+}
+
+// Finder adds a resource fork named like each file to a zip it makes.
+func TestOpenDartSkipsWhatAFileManagerAdds(t *testing.T) {
+	file := dartFixtureBytes(t)
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, content := range map[string][]byte{
+		"symbols/app.android-arm64.symbols":            file,
+		"__MACOSX/symbols/._app.android-arm64.symbols": []byte("resource fork"),
+		"symbols/._app.android-x64.symbols":            []byte("resource fork"),
+	} {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(content); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	images, err := openDart(buf.Bytes())
+	if err != nil || len(images) != 1 {
+		t.Fatalf("openDart: %d images, err = %v", len(images), err)
+	}
+}
+
+func TestDartURI(t *testing.T) {
+	for in, want := range map[string]string{
+		// As the real build prints them.
+		"third_party/dart/sdk/lib/_internal/vm/lib/function.dart": "dart:_internal/vm/lib/function.dart",
+		"third_party/dart/sdk/lib/convert/json.dart":              "dart:convert/json.dart",
+		"lib/ui/hooks.dart": "dart:ui/hooks.dart",
+		// Flutter's own packages and pub packages.
+		"/home/ci/flutter/packages/flutter/lib/src/foundation/change_notifier.dart": "package:flutter/src/foundation/change_notifier.dart",
+		"/home/ci/.pub-cache/hosted/pub.dev/provider-6.1.2/lib/src/provider.dart":   "package:provider/src/provider.dart",
+		"package:shop/cart.dart": "package:shop/cart.dart",
+		// The app's own files stay as they are, a lib/ui of its own too.
+		"/home/ci/shop/lib/main.dart": "/home/ci/shop/lib/main.dart",
+		"lib/ui/checkout_screen.dart": "lib/ui/checkout_screen.dart",
+		"lib/ui/widgets/hooks.dart":   "lib/ui/widgets/hooks.dart",
+		"":                            "",
+	} {
+		if got := dartURI(in); got != want {
+			t.Errorf("dartURI(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
