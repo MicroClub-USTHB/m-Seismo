@@ -52,13 +52,15 @@ func NewRouter(p routerParams, cfg *config.Config) http.Handler {
 	// API with a bearer token; browsers refuse that cross-origin call
 	// without this. The web SDK sends reports from any site that embeds
 	// it, so the report endpoint accepts every origin. No cookies are
-	// involved, so credentials stay off.
+	// involved, so credentials stay off. Content-Disposition is exposed so
+	// the dashboard can read the file name of a downloaded report bundle.
 	r.Use(cors.Handler(cors.Options{
 		AllowOriginFunc: func(r *http.Request, origin string) bool {
 			return origin == cfg.Server.FrontendURL || r.URL.Path == ReportsPath
 		},
 		AllowedMethods:   []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete},
 		AllowedHeaders:   []string{"Authorization", "Content-Type"},
+		ExposedHeaders:   []string{"Content-Disposition"},
 		AllowCredentials: false,
 		MaxAge:           300,
 	}))
