@@ -52,7 +52,10 @@ var (
 	number     = regexp.MustCompile(`\d+`)
 	// "abs 000000725f1a2b3c" in an obfuscated Dart frame: where the code
 	// was loaded this run.
-	absAddress = regexp.MustCompile(`\babs [0-9a-fA-F]+\s*`)
+	absAddress = regexp.MustCompile(`^abs [0-9a-fA-F]+\s*`)
+	// "#12 abs 0000000119558913 libflutter.so+0x1234": a Dart frame with an
+	// address and no file or function, whatever the symbol is.
+	addressFrame = regexp.MustCompile(`^#\d+\s+abs\s+[0-9a-fA-F]+\s+\S+$`)
 
 	// A frame that isn't the app's: "0   CoreFoundation  0x... ..." on iOS,
 	// "at java.util..." on Android, node_modules or native code on the web,
@@ -137,7 +140,7 @@ func top(frames []string) []string {
 // hasName reports whether a frame tells which function it is. A stripped
 // build gives the module, the entry point or nothing instead of one.
 func hasName(f string) bool {
-	if strings.Contains(f, "SnapshotInstructions") {
+	if strings.Contains(f, "SnapshotInstructions") || addressFrame.MatchString(oneLine(f)) {
 		return false
 	}
 	m := symbolFrame.FindStringSubmatch(oneLine(f))
@@ -152,7 +155,7 @@ func hasName(f string) bool {
 // withOffset is a frame without its index and address. Its offset stays:
 // in a stack without names, that is what tells two functions apart.
 func withOffset(f string) string {
-	if strings.Contains(f, "SnapshotInstructions") {
+	if strings.Contains(f, "SnapshotInstructions") || addressFrame.MatchString(oneLine(f)) {
 		// "abs 0000000119558913 _kDartIsolateSnapshotInstructions+0x39cd3":
 		// the address moves per run, the offset after the symbol is the
 		// function.

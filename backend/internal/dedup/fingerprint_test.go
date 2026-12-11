@@ -291,3 +291,31 @@ func TestDartObfuscated(t *testing.T) {
 		t.Errorf("no release: got fingerprint %q", fp)
 	}
 }
+
+func TestDartAddressFrames(t *testing.T) {
+	// A frame of the engine in an obfuscated trace has no
+	// "_kDartIsolateSnapshotInstructions", but it is as nameless.
+	trace := func(engine string) *ingest.Report {
+		return crash("macos", "FlutterError", "",
+			"    #00 abs 0000000119558913 _kDartIsolateSnapshotInstructions+0x39cd3",
+			"    #01 abs 00000001195588df "+engine)
+	}
+	a, b := trace("libflutter.so+0x1234"), trace("libflutter.so+0x9999")
+	if Fingerprint(a) == "" || Fingerprint(a) == Fingerprint(b) {
+		t.Error("offsets of an engine frame are lost")
+	}
+	moved := trace("libflutter.so+0x1234")
+	moved.Crash.StackTrace[0] = "    #00 abs 0000000100000000 _kDartIsolateSnapshotInstructions+0x39cd3"
+	moved.Crash.StackTrace[1] = "    #01 abs 0000000100000010 libflutter.so+0x1234"
+	if Fingerprint(a) != Fingerprint(moved) {
+		t.Error("the load address of another run splits one bug")
+	}
+}
+
+func TestAbsIsOnlyAnAddressInDart(t *testing.T) {
+	a := crash("android", "E", "", "at com.shop.Money.abs add(Money.kt:3)")
+	b := crash("android", "E", "", "at com.shop.Money.abs sub(Money.kt:3)")
+	if Fingerprint(a) == Fingerprint(b) {
+		t.Error("text after \"abs\" in a non-Dart frame is removed")
+	}
+}
