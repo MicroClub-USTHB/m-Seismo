@@ -47,6 +47,10 @@ var (
 	// "#3      Cart.load (package:shop/cart.dart:40:5)" in Dart.
 	dartFrame = regexp.MustCompile(`^#\d+\s`)
 
+	// What a Dart trace says besides frames, and changes every run: the
+	// async gaps and the header of an obfuscated trace.
+	dartNoise = regexp.MustCompile(`^(<asynchronous suspension>|\*\*\*|(pid|tid|os|build_id|isolate_dso_base|vm_dso_base|isolate_instructions|vm_instructions|Build fingerprint|Revision|ABI|Timestamp|Hardware):)`)
+
 	// "Checkout.kt:88)" on Android, "Checkout.swift:88:12" elsewhere.
 	lineNumber = regexp.MustCompile(`:\d+(:\d+)?\b`)
 	number     = regexp.MustCompile(`\d+`)
@@ -64,7 +68,7 @@ var (
 	// its symbols tell it apart.
 	systemFrame = regexp.MustCompile(`^\d+\s+(CoreFoundation|Foundation|UIKitCore|SwiftUI|SwiftUICore|GraphicsServices|FrontBoardServices|CFNetwork|Combine|libobjc\S*|libsystem\S*|libdispatch\S*|libc\+\+\S*|libswift\S*|dyld)\s` +
 		`|^(at\s+)?(java|javax|kotlin|kotlinx|android|androidx|dalvik|libcore|sun|com\.android|com\.google\.android|org\.microclub\.mseismo)\.` +
-		`|_kDartVMSnapshotInstructions|node_modules/|\[native code\]|\(native\)|\((dart:|package:(flutter|flutter_test|m_seismo)/)|\$s7MSeismo|\bCrashReporter\.|\bMSeismo\.|\$sIe|\bthunk for `)
+		`|_kDartVMSnapshotInstructions|node_modules/|\[native code\]|\(native\)|\((dart:|package:(flutter|flutter_test|flutter_driver|flutter_localizations|flutter_web_plugins|m_seismo)/)|\$s7MSeismo|\bCrashReporter\.|\bMSeismo\.|\$sIe|\bthunk for `)
 
 	// "4   MyApp  0x0000000104804e98 MyApp_main + 1556": the module, then the
 	// symbol, for a frame with no more than one word as its function.
@@ -84,9 +88,7 @@ func Fingerprint(r *ingest.Report) string {
 	named := false
 	dart := isDart(c.StackTrace)
 	for _, f := range c.StackTrace {
-		if dart && !dartFrame.MatchString(oneLine(f)) {
-			// "<asynchronous suspension>", or a header of an obfuscated
-			// trace: it says nothing about the bug and changes per run.
+		if dart && dartNoise.MatchString(oneLine(f)) {
 			continue
 		}
 		n := normalizeFrame(f)

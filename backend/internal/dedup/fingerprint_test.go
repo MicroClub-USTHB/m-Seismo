@@ -319,3 +319,28 @@ func TestAbsIsOnlyAnAddressInDart(t *testing.T) {
 		t.Error("text after \"abs\" in a non-Dart frame is removed")
 	}
 }
+
+func TestDartTraceKeepsNativeFrames(t *testing.T) {
+	dart := "#0      Cart.pay (package:shop/cart.dart:10:3)"
+	a := crash("android", "FlutterError", "", dart, "at com.shop.MainActivity.onMethodCall(MainActivity.kt:40)")
+	b := crash("android", "FlutterError", "", dart, "at com.shop.PayPlugin.onMethodCall(PayPlugin.kt:12)")
+	if Fingerprint(a) == Fingerprint(b) {
+		t.Error("native frames of a Dart trace are dropped")
+	}
+}
+
+func TestFlutterSDKPackages(t *testing.T) {
+	for _, pkg := range []string{"flutter_localizations", "flutter_web_plugins", "flutter_driver", "flutter_test"} {
+		// More frames of the SDK than topFrames, before the app.
+		trace := func(app string) *ingest.Report {
+			var frames []string
+			for i := 0; i < topFrames; i++ {
+				frames = append(frames, fmt.Sprintf("#%d      Foo.bar%d (package:%s/src/x.dart:1:1)", i, i, pkg))
+			}
+			return crash("android", "FlutterError", "", append(frames, "#5      "+app)...)
+		}
+		if Fingerprint(trace("Cart.pay (package:shop/cart.dart:10:3)")) == Fingerprint(trace("Profile.load (package:shop/profile.dart:5:3)")) {
+			t.Errorf("%s: its frames count as the app's", pkg)
+		}
+	}
+}
