@@ -122,6 +122,9 @@ func Load(configPath string) (*Config, error) {
 		Retention: RetentionConfig{
 			DefaultDays: v.GetInt("retention.default_days"),
 		},
+		Alerts: AlertsConfig{
+			AllowInsecureURLs: v.GetBool("alerts.allow_insecure_urls"),
+		},
 		Coordinator: CoordinatorConfig{
 			Enabled:             v.GetBool("coordinator.enabled"),
 			Addr:                v.GetString("coordinator.addr"),

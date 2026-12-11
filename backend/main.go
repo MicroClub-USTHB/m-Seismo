@@ -3,6 +3,7 @@ package main
 import (
 	"go.uber.org/fx"
 
+	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/alert"
 	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/app"
 	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/attachment"
 	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/auth"
@@ -63,6 +64,7 @@ func Options() fx.Option {
 		observability.Module,
 		release.Module,
 		symbols.Module,
+		alert.Module,
 		worker.Module,
 	)
 }
