@@ -5,8 +5,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"io/fs"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -48,7 +48,7 @@ func loadDartFixture(t *testing.T) []*dartImage {
 
 func lines(t *testing.T, name string) []string {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("testdata/dart", name))
+	b, err := fs.ReadFile(os.DirFS("testdata/dart"), name)
 	if err != nil {
 		t.Fatal(err)
 	}
