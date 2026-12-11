@@ -1,0 +1,36 @@
+meta {
+  name: Create Alert Destination
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/projects/{{projectId}}/alerts
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "kind": "slack",
+    "name": "#mobile-bugs",
+    "url": "https://hooks.slack.com/services/T000/B000/XXXX",
+    "events": ["new_issue", "regression", "spike"],
+    "spike_threshold": 10,
+    "spike_window_minutes": 60
+  }
+}
+
+vars:post-response {
+  alertId: res.body.id
+}
+
+docs {
+  201 destination. `kind` (`slack`, `teams` or `webhook`) and `url` are
+  required. `url` must be https and must not point to a private or local
+  address. `name` defaults to the host of `url`. `events` defaults to all
+  three. A spike is more than `spike_threshold` (default 10) reports of
+  one issue within `spike_window_minutes` (default 60, at most 10080).
+  `enabled` defaults to true. 422 invalid body, or the project already has
+  10 destinations; 404 unknown project. Sets `alertId`.
+}

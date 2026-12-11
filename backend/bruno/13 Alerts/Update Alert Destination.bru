@@ -1,0 +1,25 @@
+meta {
+  name: Update Alert Destination
+  type: http
+  seq: 3
+}
+
+patch {
+  url: {{baseUrl}}/projects/{{projectId}}/alerts/{{alertId}}
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "events": ["spike"],
+    "spike_threshold": 50,
+    "enabled": true
+  }
+}
+
+docs {
+  200 destination. Only the fields sent are changed; the others, the
+  address included, stay as they are. Send `url` to replace the address.
+  422 invalid body; 404 if the destination is not in this project.
+}

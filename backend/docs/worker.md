@@ -104,6 +104,15 @@ crash report ──▶ fingerprint ──▶ lock (repository, fingerprint)
                                 └─ no ──▶ record it closed, open a new issue
 ```
 
+## Alerts
+
+After a delivery is recorded, the worker tells the alert service: the
+report opened an issue, or it was added to an open one. The project's alert
+destinations (Slack, Teams, any web address) then get a "new issue" or, when
+the issue passes a destination's threshold, a "spike" message. This happens
+in the background and never fails or delays the report. See
+[alerts.md](alerts.md).
+
 ## Never lost, never doubled
 
 JetStream delivers a message **at least once**. A worker that stops before
@@ -166,7 +175,8 @@ to:
 ## Not done yet
 
 - **Regressions**: a closed issue's bug coming back opens a new issue
-  without saying it is back.
+  without saying it is back, and alerts as a new issue, not as a
+  regression.
 - **Counts in the issue itself**: they are in each comment, as the
   trackers' issue bodies are not updated.
 - **Crash enrichment**: no Crashlytics crash yet. Server logs come from the

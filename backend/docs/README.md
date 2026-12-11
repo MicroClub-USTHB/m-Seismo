@@ -20,6 +20,7 @@ See [crash-providers.md](crash-providers.md) for per-app Sentry/Crashlytics sele
 | 7 | [worker.md](worker.md) | see how an accepted report becomes an issue: the queue, retries and idempotency |
 | 8 | [routing.md](routing.md) | see how routing rules pick each issue's repository, labels, assignees and milestone |
 | 9 | [coordinator.md](coordinator.md) | see how the log coordinator attaches and how the worker gets server logs from any instance |
+| | [alerts.md](alerts.md) | send a project's alerts to Slack, Teams or any web address on a new issue or a spike, and see how the address is kept secret and safe to call |
 | | [symbols.md](symbols.md) | upload a build's mapping file or dSYM, and see how a crash trace gets its file names and line numbers back |
 | 10 | [../bruno](../bruno) | look up or run an endpoint: a Bruno collection with the body, responses and errors of each route |
 | 11 | [files.md](files.md) | find out what a specific file does |
@@ -67,6 +68,7 @@ GitHub App and/or GitLab application or Bitbucket consumer (see
 | FR-58 / FR-59: routing, default repository | done: routing rules by app, severity and category, else the default repository; no issue templates yet |
 | Per-app tracker credentials | done: connections belong to apps; `GET /apps/{id}/targets` previews the routing |
 | FR-62: failed-delivery retries | the worker retries with backoff and waits out rate limits; no admin view yet |
+| FR-64 / FR-65: alerts | done for new issues and spikes: Slack, Teams or any web address per project (see [alerts.md](alerts.md)); the regression alert has its entry point but waits for regression detection |
 | FR-70: other trackers | GitHub, GitLab (gitlab.com or self-managed) and Bitbucket Cloud implemented |
 | §3.4: least-privilege GitHub access | GitHub App with Issues R/W + Metadata R |
 

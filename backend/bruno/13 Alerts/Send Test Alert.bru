@@ -1,0 +1,19 @@
+meta {
+  name: Send Test Alert
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/projects/{{projectId}}/alerts/{{alertId}}/test
+  body: none
+  auth: inherit
+}
+
+docs {
+  204 when the destination accepted a test alert. It is sent even when the
+  destination is disabled. 502 `{"error": "..."}` with the reason when it
+  was not delivered (the address is never part of it). 429 with
+  `Retry-After` after 10 tests of one destination in a minute. 404 if the
+  destination is not in this project.
+}

@@ -1,0 +1,15 @@
+meta {
+  name: Delete Alert Destination
+  type: http
+  seq: 5
+}
+
+delete {
+  url: {{baseUrl}}/projects/{{projectId}}/alerts/{{alertId}}
+  body: none
+  auth: inherit
+}
+
+docs {
+  204. 404 if the destination is not in this project.
+}
