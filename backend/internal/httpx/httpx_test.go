@@ -226,3 +226,18 @@ func TestCORSAllowsReportsFromAnyOrigin(t *testing.T) {
 		})
 	}
 }
+
+// A cross-origin fetch only sees the headers the server exposes, and the
+// dashboard needs the file name of a downloaded report bundle.
+func TestCORSExposesContentDisposition(t *testing.T) {
+	h := NewRouter(routerParams{Routes: []Routes{reportRoutes{}}}, &config.Config{Server: config.ServerConfig{FrontendURL: "https://dash.example"}})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/apps", nil)
+	req.Header.Set("Origin", "https://dash.example")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if got := rec.Header().Get("Access-Control-Expose-Headers"); !strings.EqualFold(got, "Content-Disposition") {
+		t.Fatalf("Access-Control-Expose-Headers = %q, want Content-Disposition", got)
+	}
+}
