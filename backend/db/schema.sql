@@ -79,6 +79,41 @@ SET default_tablespace = '';
 SET default_table_access_method = heap;
 
 --
+-- Name: alert_destinations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.alert_destinations (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    project_id uuid NOT NULL,
+    kind text NOT NULL,
+    name text NOT NULL,
+    url_ciphertext bytea NOT NULL,
+    url_host text NOT NULL,
+    events text[] DEFAULT '{new_issue,regression,spike}'::text[] NOT NULL,
+    spike_threshold integer DEFAULT 10 NOT NULL,
+    spike_window_minutes integer DEFAULT 60 NOT NULL,
+    enabled boolean DEFAULT true NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT alert_destinations_events_check CHECK ((events <@ ARRAY['new_issue'::text, 'regression'::text, 'spike'::text])),
+    CONSTRAINT alert_destinations_kind_check CHECK ((kind = ANY (ARRAY['slack'::text, 'teams'::text, 'webhook'::text]))),
+    CONSTRAINT alert_destinations_spike_threshold_check CHECK ((spike_threshold >= 1)),
+    CONSTRAINT alert_destinations_spike_window_minutes_check CHECK (((spike_window_minutes >= 1) AND (spike_window_minutes <= 10080)))
+);
+
+
+--
+-- Name: alert_spikes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.alert_spikes (
+    alert_destination_id uuid NOT NULL,
+    issue_id uuid NOT NULL,
+    alerted_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
 -- Name: app_crash_providers; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -387,6 +422,22 @@ CREATE TABLE public.schema_migrations (
 
 
 --
+-- Name: alert_destinations alert_destinations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.alert_destinations
+    ADD CONSTRAINT alert_destinations_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: alert_spikes alert_spikes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.alert_spikes
+    ADD CONSTRAINT alert_spikes_pkey PRIMARY KEY (alert_destination_id, issue_id);
+
+
+--
 -- Name: app_crash_providers app_crash_providers_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -627,6 +678,13 @@ ALTER TABLE ONLY public.schema_migrations
 
 
 --
+-- Name: alert_destinations_project_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX alert_destinations_project_id_idx ON public.alert_destinations USING btree (project_id);
+
+
+--
 -- Name: app_keys_app_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -757,6 +815,30 @@ CREATE INDEX routing_rules_project_id_position_idx ON public.routing_rules USING
 --
 
 CREATE INDEX routing_rules_project_repository_id_idx ON public.routing_rules USING btree (project_repository_id);
+
+
+--
+-- Name: alert_destinations alert_destinations_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.alert_destinations
+    ADD CONSTRAINT alert_destinations_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE CASCADE;
+
+
+--
+-- Name: alert_spikes alert_spikes_alert_destination_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.alert_spikes
+    ADD CONSTRAINT alert_spikes_alert_destination_id_fkey FOREIGN KEY (alert_destination_id) REFERENCES public.alert_destinations(id) ON DELETE CASCADE;
+
+
+--
+-- Name: alert_spikes alert_spikes_issue_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.alert_spikes
+    ADD CONSTRAINT alert_spikes_issue_id_fkey FOREIGN KEY (issue_id) REFERENCES public.issues(id) ON DELETE CASCADE;
 
 
 --
@@ -1007,4 +1089,5 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20261031090000'),
     ('20261114100000'),
     ('20261124234500'),
-    ('20261210100000');
+    ('20261210100000'),
+    ('20261211100000');

@@ -1,0 +1,16 @@
+meta {
+  name: List Alert Destinations
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/projects/{{projectId}}/alerts
+  body: none
+  auth: inherit
+}
+
+docs {
+  200 `[destination]`, oldest first. The address is never returned, only
+  its host as `url_host`. See backend/docs/alerts.md.
+}

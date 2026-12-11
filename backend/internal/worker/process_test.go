@@ -920,3 +920,60 @@ func TestProcessWritesAndGroupsOnTheReadableTrace(t *testing.T) {
 		t.Errorf("Symbolicate called %d times, want once per report", symbols.calls)
 	}
 }
+
+// fakeAlerter records what the processor told the alert service.
+type fakeAlerter struct {
+	newIssues, occurrences []uuid.UUID
+}
+
+func (f *fakeAlerter) NewIssue(_ context.Context, id uuid.UUID) {
+	f.newIssues = append(f.newIssues, id)
+}
+func (f *fakeAlerter) Occurrence(_ context.Context, id uuid.UUID) {
+	f.occurrences = append(f.occurrences, id)
+}
+
+func TestProcessTellsTheAlerter(t *testing.T) {
+	q, is, p := newFixture(t, 1)
+	alerts := &fakeAlerter{}
+	WithAlerts(alerts)(p)
+
+	// A new bug: one "new issue".
+	crashReport(t, q)
+	if err := p.Process(context.Background(), q.report.ID); err != nil {
+		t.Fatal(err)
+	}
+	first := q.issues[0].ID
+	if len(alerts.newIssues) != 1 || alerts.newIssues[0] != first || len(alerts.occurrences) != 0 {
+		t.Fatalf("after a new bug: new issues %v, occurrences %v", alerts.newIssues, alerts.occurrences)
+	}
+
+	// The queue delivers the same report again: nothing more is said.
+	q.report.ProcessedAt = nil
+	if err := p.Process(context.Background(), q.report.ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(alerts.newIssues) != 1 || len(alerts.occurrences) != 0 {
+		t.Fatalf("after a redelivery: new issues %v, occurrences %v", alerts.newIssues, alerts.occurrences)
+	}
+
+	// The same bug again: one more report of the open issue.
+	crashReport(t, q)
+	if err := p.Process(context.Background(), q.report.ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(alerts.newIssues) != 1 || len(alerts.occurrences) != 1 || alerts.occurrences[0] != first {
+		t.Fatalf("after the same bug: new issues %v, occurrences %v", alerts.newIssues, alerts.occurrences)
+	}
+
+	// An issue that could not be opened says nothing.
+	crashReport(t, q)
+	is.closed[first] = true
+	is.fail[q.router.routes[0].ProjectRepositoryID] = errors.New("tracker down")
+	if err := p.Process(context.Background(), q.report.ID); err == nil {
+		t.Fatal("Process succeeded with the tracker down")
+	}
+	if len(alerts.newIssues) != 1 || len(alerts.occurrences) != 1 {
+		t.Errorf("after a failure: new issues %v, occurrences %v", alerts.newIssues, alerts.occurrences)
+	}
+}

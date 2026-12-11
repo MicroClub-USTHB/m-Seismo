@@ -11,9 +11,16 @@ import (
 )
 
 type Querier interface {
+	// Records that the destination is told about a spike of the issue now.
+	// Changes no row when it was already told within the last minutes, so
+	// only one of several workers sends the alert.
+	ClaimSpikeAlert(ctx context.Context, arg ClaimSpikeAlertParams) (int64, error)
 	ClearDefaultProjectRepository(ctx context.Context, projectID uuid.UUID) error
 	ClearReportFailure(ctx context.Context, id uuid.UUID) error
+	// How many reports of the issue the server received in the last minutes.
+	CountIssueReportsSince(ctx context.Context, arg CountIssueReportsSinceParams) (int32, error)
 	CountRoutingRulesForRepository(ctx context.Context, projectRepositoryID uuid.UUID) (int64, error)
+	CreateAlertDestination(ctx context.Context, arg CreateAlertDestinationParams) (AlertDestination, error)
 	CreateApp(ctx context.Context, arg CreateAppParams) (App, error)
 	CreateAppKey(ctx context.Context, arg CreateAppKeyParams) (AppKey, error)
 	CreateIssue(ctx context.Context, arg CreateIssueParams) (Issue, error)
@@ -22,6 +29,7 @@ type Querier interface {
 	CreateProject(ctx context.Context, arg CreateProjectParams) (Project, error)
 	CreateReportDelivery(ctx context.Context, arg CreateReportDeliveryParams) error
 	CreateRoutingRule(ctx context.Context, arg CreateRoutingRuleParams) (RoutingRule, error)
+	DeleteAlertDestination(ctx context.Context, arg DeleteAlertDestinationParams) (int64, error)
 	DeleteAllAppObservabilityProviders(ctx context.Context, appID uuid.UUID) error
 	DeleteApp(ctx context.Context, arg DeleteAppParams) (int64, error)
 	DeleteAppConnection(ctx context.Context, arg DeleteAppConnectionParams) (int64, error)
@@ -45,6 +53,7 @@ type Querier interface {
 	// uploaded for the version without a build.
 	FindAppSymbolFile(ctx context.Context, arg FindAppSymbolFileParams) (FindAppSymbolFileRow, error)
 	GetActiveAppKeyByHash(ctx context.Context, arg GetActiveAppKeyByHashParams) (AppKey, error)
+	GetAlertDestination(ctx context.Context, arg GetAlertDestinationParams) (AlertDestination, error)
 	GetApp(ctx context.Context, arg GetAppParams) (App, error)
 	GetAppConnection(ctx context.Context, arg GetAppConnectionParams) (ProviderConnection, error)
 	GetAppCrashProvider(ctx context.Context, appID uuid.UUID) (AppCrashProvider, error)
@@ -77,6 +86,10 @@ type Querier interface {
 	LinkProjectRepository(ctx context.Context, arg LinkProjectRepositoryParams) (ProjectRepository, error)
 	// The connections the issue service may use for an app.
 	ListActiveConnectionsForApp(ctx context.Context, appID uuid.UUID) ([]ProviderConnection, error)
+	ListAlertDestinations(ctx context.Context, projectID uuid.UUID) ([]AlertDestination, error)
+	// The enabled destinations of the issue's project that want this event,
+	// with what an alert says about the issue.
+	ListAlertTargetsForIssue(ctx context.Context, arg ListAlertTargetsForIssueParams) ([]ListAlertTargetsForIssueRow, error)
 	ListAppConnections(ctx context.Context, arg ListAppConnectionsParams) ([]ProviderConnection, error)
 	ListAppCrashProviderCredentials(ctx context.Context) ([]ListAppCrashProviderCredentialsRow, error)
 	ListAppKeys(ctx context.Context, arg ListAppKeysParams) ([]AppKey, error)
@@ -129,6 +142,7 @@ type Querier interface {
 	SetProjectRepositoryWebhook(ctx context.Context, arg SetProjectRepositoryWebhookParams) error
 	UnlinkAppProject(ctx context.Context, arg UnlinkAppProjectParams) (int64, error)
 	UnlinkProjectRepository(ctx context.Context, arg UnlinkProjectRepositoryParams) (int64, error)
+	UpdateAlertDestination(ctx context.Context, arg UpdateAlertDestinationParams) (AlertDestination, error)
 	UpdateApp(ctx context.Context, arg UpdateAppParams) (App, error)
 	UpdateIssueTemplate(ctx context.Context, arg UpdateIssueTemplateParams) (IssueTemplate, error)
 	UpdateOwner(ctx context.Context, arg UpdateOwnerParams) (Owner, error)

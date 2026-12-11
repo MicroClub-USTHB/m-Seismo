@@ -201,6 +201,15 @@ type CrashProvidersConfig struct {
 	SentryOrigins          []string
 }
 
+// AlertsConfig controls the alerts projects send to Slack, Teams or any
+// web address (FR-64).
+type AlertsConfig struct {
+	// AllowInsecureURLs also accepts http addresses and addresses on
+	// private or local networks. Off by default: owners type these
+	// addresses, and the backend must not be made to call its own network.
+	AllowInsecureURLs bool
+}
+
 type Config struct {
 	Env            string
 	LogLevel       string
@@ -223,4 +232,5 @@ type Config struct {
 	Coordinator    CoordinatorConfig
 	CrashProviders CrashProvidersConfig
 	Crash          CrashConfig
+	Alerts         AlertsConfig
 }
