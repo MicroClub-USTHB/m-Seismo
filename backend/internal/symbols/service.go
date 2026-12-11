@@ -33,6 +33,9 @@ const (
 	KindProguard Kind = "proguard"
 	// KindDSYM is a zipped .dSYM bundle, or the DWARF file inside one.
 	KindDSYM Kind = "dsym"
+	// KindDart is the symbols file of an obfuscated Flutter build
+	// (--split-debug-info), or a zip of the files of several processors.
+	KindDart Kind = "dart"
 )
 
 // kindOf is the debug file a platform's crash traces need, "" when the
@@ -121,8 +124,8 @@ func NewService(q db.Querier) *Service {
 func (s *Service) Upload(ctx context.Context, ownerID, appID uuid.UUID, in Upload) (File, error) {
 	in.Version, in.Build, in.Name = strings.TrimSpace(in.Version), strings.TrimSpace(in.Build), strings.TrimSpace(in.Name)
 	switch {
-	case in.Kind != KindProguard && in.Kind != KindDSYM:
-		return File{}, apperr.Invalid(fmt.Sprintf("kind must be %q or %q", KindProguard, KindDSYM))
+	case in.Kind != KindProguard && in.Kind != KindDSYM && in.Kind != KindDart:
+		return File{}, apperr.Invalid(fmt.Sprintf("kind must be %q, %q or %q", KindProguard, KindDSYM, KindDart))
 	case in.Version == "" || len(in.Version) > maxVersionLen:
 		return File{}, apperr.Invalid(fmt.Sprintf("version is required, at most %d characters", maxVersionLen))
 	case len(in.Build) > maxVersionLen:
@@ -202,6 +205,10 @@ func (s *Service) Delete(ctx context.Context, ownerID, appID, id uuid.UUID) erro
 // the report then goes out with the trace it came with.
 func (s *Service) Symbolicate(ctx context.Context, appID uuid.UUID, r *ingest.Report) bool {
 	kind := kindOf(r.Platform)
+	if r.Crash != nil && isObfuscatedDart(r.Crash.StackTrace) {
+		// A Flutter app's Dart trace, on whatever platform it runs.
+		kind = KindDart
+	}
 	if kind == "" || r.Crash == nil || len(r.Crash.StackTrace) == 0 || r.Release == nil {
 		return false
 	}
@@ -273,6 +280,12 @@ func parse(kind Kind, data []byte) (translator, error) {
 			return nil, err
 		}
 		return dsymTranslator{images}, nil
+	case KindDart:
+		images, err := openDart(data)
+		if err != nil {
+			return nil, err
+		}
+		return dartTranslator{images}, nil
 	default:
 		return nil, fmt.Errorf("unknown kind %q", kind)
 	}
