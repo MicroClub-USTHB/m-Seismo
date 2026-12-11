@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"path"
 	"regexp"
 	"strconv"
@@ -51,7 +52,7 @@ func openDSYM(data []byte) ([]*debugImage, error) {
 		if f.FileInfo().IsDir() || !strings.Contains(f.Name, "/DWARF/") {
 			continue
 		}
-		if f.UncompressedSize64 > uint64(budget) {
+		if f.UncompressedSize64 > math.MaxInt64 || int64(f.UncompressedSize64) > budget {
 			return nil, fmt.Errorf("%s is too large", f.Name)
 		}
 		content, err := readZipFile(f, budget)
