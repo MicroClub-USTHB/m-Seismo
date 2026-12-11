@@ -123,12 +123,25 @@ type Symbolicator interface {
 	Symbolicate(ctx context.Context, appID uuid.UUID, r *ingest.Report) bool
 }
 
+// Alerter tells a project's alert destinations (Slack, Teams, a web
+// address) about its issues. Both calls return at once and never fail.
+// Implemented by *alert.Service.
+type Alerter interface {
+	NewIssue(ctx context.Context, issueID uuid.UUID)
+	Occurrence(ctx context.Context, issueID uuid.UUID)
+}
+
 // ProcessorOption configures optional processor dependencies.
 type ProcessorOption func(*Processor)
 
 // WithSymbolicator configures the translation of crash traces.
 func WithSymbolicator(s Symbolicator) ProcessorOption {
 	return func(p *Processor) { p.symbols = s }
+}
+
+// WithAlerts configures the alerts sent on a new issue and on a spike.
+func WithAlerts(a Alerter) ProcessorOption {
+	return func(p *Processor) { p.alerts = a }
 }
 
 // WithObservability configures the observability configuration provider.
@@ -168,6 +181,8 @@ type Processor struct {
 	// lookups is optional: without it, a crash Crashlytics doesn't have
 	// yet is never looked for again.
 	lookups CrashLookups
+	// alerts is optional: without it no alert is sent.
+	alerts Alerter
 }
 
 // WithTriager sets the triager used to enrich reports.
@@ -402,6 +417,7 @@ func (p *Processor) Process(ctx context.Context, id uuid.UUID) error {
 		} else {
 			slog.InfoContext(ctx, "issue opened", "report", id, "repository", t.Repository, "url", res.Ref.URL)
 		}
+		p.alert(ctx, res)
 	}
 	if len(errs) > 0 {
 		return errors.Join(errs...)
@@ -533,6 +549,24 @@ func (p *Processor) deliver(ctx context.Context, row db.Report, r *ingest.Report
 
 	res, err := p.issues.OpenInRepository(ctx, row.AppID, t.ProjectRepositoryID, draft)
 	return delivered{Result: res}, err
+}
+
+// alert tells the project's alert destinations where the report went: a
+// new issue, or one more report of an open issue, which may be a spike.
+// It runs after the delivery is recorded, so a report that is processed
+// again does not alert again.
+//
+// A reopened issue should call the alerter's Regression instead, once
+// regression detection (#85) is in.
+func (p *Processor) alert(ctx context.Context, res delivered) {
+	if p.alerts == nil || res.IssueID == uuid.Nil {
+		return
+	}
+	if res.grouped {
+		p.alerts.Occurrence(ctx, res.IssueID)
+		return
+	}
+	p.alerts.NewIssue(ctx, res.IssueID)
 }
 
 func (p *Processor) markProcessed(ctx context.Context, id uuid.UUID) error {
