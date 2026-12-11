@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { api, type ReportDetail } from '../../../../lib/api'
 import { getStoredOwner } from '../../../../lib/auth'
 import { Shell } from '../../../../lib/Shell'
+import { DownloadBundleButton } from '../../../../features/report-bundle'
 import { McCard } from '../../../../components/mc-card'
 import { formatDate, RetryButton, StatusBadge } from '../../../../features/reports'
 
@@ -24,15 +25,18 @@ function ReportPage() {
 
   return (
     <Shell>
-      <div className="space-y-1">
-        <Link
-          to="/apps/$appId/reports"
-          params={{ appId }}
-          className="text-sm text-muted-foreground hover:text-foreground hover:underline"
-        >
-          ← Reports
-        </Link>
-        <h2 className="header-xs break-all text-foreground">Report {reportId}</h2>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="space-y-1">
+          <Link
+            to="/apps/$appId/reports"
+            params={{ appId }}
+            className="text-sm text-muted-foreground hover:text-foreground hover:underline"
+          >
+            ← Reports
+          </Link>
+          <h2 className="header-xs break-all text-foreground">Report {reportId}</h2>
+        </div>
+        {r && <DownloadBundleButton appId={appId} reportId={r.report_id} />}
       </div>
 
       {report.isLoading && <p className="text-sm text-muted-foreground">Loading…</p>}
