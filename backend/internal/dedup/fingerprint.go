@@ -15,6 +15,16 @@
 // mean nothing in another build, so such a bug gets one issue per build. A
 // bug hidden in another bug's issue is worse than an issue too many.
 //
+// Dart frames start with "#N", and "<asynchronous suspension>" lines and the
+// header of an obfuscated trace are skipped. "dart:" and Flutter SDK frames
+// are the system's. In an obfuscated build (--obfuscate --split-debug-info)
+// every frame, the framework's too, is an offset in one snapshot, and the
+// addresses move per run. Such a trace is grouped on its offsets and the
+// build, like a stripped iOS one. Limit: the framework's frames can't be
+// told from the app's, so two bugs that fail in the same first
+// frames of the framework can share an issue. Translating the offsets with
+// the build's symbols file would fix it.
+//
 // A report without a crash gets no fingerprint and always opens its own
 // issue: what a reporter writes is too loose to group on without merging
 // different bugs.
