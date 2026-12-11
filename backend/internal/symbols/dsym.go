@@ -14,9 +14,10 @@ import (
 	"strings"
 )
 
-// maxDebugFileSize bounds one binary's debug information once unpacked, so
-// a small archive can't make the backend allocate without limit.
-const maxDebugFileSize = 1 << 30
+// maxDebugFileSize bounds the debug information of an upload once
+// unpacked, all the files of an archive together, so a small archive can't
+// make the backend allocate without limit. A variable for the tests.
+var maxDebugFileSize int64 = 1 << 30
 
 // A debugImage is the debug information of one binary of an app: the app
 // itself or one of its frameworks. It comes from the DWARF file inside a
@@ -45,17 +46,19 @@ func openDSYM(data []byte) ([]*debugImage, error) {
 	}
 
 	var images []*debugImage
+	budget := maxDebugFileSize
 	for _, f := range zr.File {
 		if f.FileInfo().IsDir() || !strings.Contains(f.Name, "/DWARF/") {
 			continue
 		}
-		if f.UncompressedSize64 > maxDebugFileSize {
+		if f.UncompressedSize64 > uint64(budget) {
 			return nil, fmt.Errorf("%s is too large", f.Name)
 		}
-		content, err := readZipFile(f)
+		content, err := readZipFile(f, budget)
 		if err != nil {
 			return nil, err
 		}
+		budget -= int64(len(content))
 		img, err := openMachO(path.Base(f.Name), content)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", f.Name, err)
@@ -68,15 +71,19 @@ func openDSYM(data []byte) ([]*debugImage, error) {
 	return images, nil
 }
 
-func readZipFile(f *zip.File) ([]byte, error) {
+func readZipFile(f *zip.File, limit int64) ([]byte, error) {
 	rc, err := f.Open()
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", f.Name, err)
 	}
 	defer func() { _ = rc.Close() }()
-	content, err := io.ReadAll(io.LimitReader(rc, maxDebugFileSize))
+	// One more byte than the limit tells a file that fits from one cut off.
+	content, err := io.ReadAll(io.LimitReader(rc, limit+1))
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", f.Name, err)
+	}
+	if int64(len(content)) > limit {
+		return nil, fmt.Errorf("%s is too large", f.Name)
 	}
 	return content, nil
 }
@@ -250,7 +257,10 @@ func symbolicateFrame(images []*debugImage, frame string) (string, bool) {
 
 func imageNamed(images []*debugImage, module string) *debugImage {
 	for _, img := range images {
-		// A DWARF file uploaded on its own has no name to check.
+		// A DWARF file uploaded on its own has no name to check. It still
+		// matches, but address only trusts a symbol in it, never an offset
+		// from the start of the binary: that would move a frame of the
+		// system to an unrelated function of the app.
 		if img.name == module || img.name == "" {
 			return img
 		}

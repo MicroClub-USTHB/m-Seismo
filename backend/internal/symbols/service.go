@@ -328,5 +328,12 @@ func gunzipped(packed []byte) ([]byte, error) {
 		return nil, err
 	}
 	defer func() { _ = zr.Close() }()
-	return io.ReadAll(io.LimitReader(zr, maxDebugFileSize))
+	data, err := io.ReadAll(io.LimitReader(zr, maxDebugFileSize+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxDebugFileSize {
+		return nil, errors.New("larger than the limit once unpacked")
+	}
+	return data, nil
 }

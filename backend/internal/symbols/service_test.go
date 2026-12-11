@@ -1,6 +1,8 @@
 package symbols
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
 	"reflect"
@@ -334,4 +336,25 @@ type failingDB struct{ db.Querier }
 
 func (failingDB) FindAppSymbolFile(context.Context, db.FindAppSymbolFileParams) (db.FindAppSymbolFileRow, error) {
 	return db.FindAppSymbolFileRow{}, errors.New("connection refused")
+}
+
+func TestGunzippedRefusesWhatIsLargerThanTheLimit(t *testing.T) {
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	if _, err := zw.Write(make([]byte, 2000)); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	defer func(old int64) { maxDebugFileSize = old }(maxDebugFileSize)
+	maxDebugFileSize = 1000
+	if _, err := gunzipped(buf.Bytes()); err == nil {
+		t.Error("gunzipped cut the data at the limit without an error")
+	}
+	maxDebugFileSize = 2000
+	if data, err := gunzipped(buf.Bytes()); err != nil || len(data) != 2000 {
+		t.Errorf("gunzipped at the limit: %d bytes, err = %v", len(data), err)
+	}
 }

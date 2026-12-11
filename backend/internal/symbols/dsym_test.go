@@ -178,6 +178,47 @@ func TestOpenDSYMAcceptsTheDWARFFileAlone(t *testing.T) {
 	}
 }
 
+func TestOpenDSYMBudgetCoversTheWholeArchive(t *testing.T) {
+	binary := buildTestBinary(t)
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, name := range []string{"A", "B", "C"} {
+		w, err := zw.Create(name + ".app.dSYM/Contents/Resources/DWARF/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(binary); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	defer func(old int64) { maxDebugFileSize = old }(maxDebugFileSize)
+
+	// Room for two of the three files: each is under the limit, all are not.
+	maxDebugFileSize = int64(len(binary))*2 + 1
+	if _, err := openDSYM(buf.Bytes()); err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Errorf("openDSYM of an archive over the budget: err = %v, want too large", err)
+	}
+
+	maxDebugFileSize = int64(len(binary)) * 3
+	if images, err := openDSYM(buf.Bytes()); err != nil || len(images) != 3 {
+		t.Errorf("openDSYM within the budget: %d images, err = %v", len(images), err)
+	}
+}
+
+func TestOpenDSYMRefusesAFileCutOffByTheLimit(t *testing.T) {
+	// The declared size can lie; what is read counts.
+	defer func(old int64) { maxDebugFileSize = old }(maxDebugFileSize)
+	binary := buildTestBinary(t)
+	maxDebugFileSize = int64(len(binary)) - 1
+	if _, err := openDSYM(zipAsDSYM(t, "MyApp", binary)); err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Errorf("err = %v, want too large (not a parse error on a cut file)", err)
+	}
+}
+
 func TestOpenDSYMRejectsOtherFiles(t *testing.T) {
 	if _, err := openDSYM([]byte("not debug information")); err == nil {
 		t.Error("openDSYM accepted a text file")
