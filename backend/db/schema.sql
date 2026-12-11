@@ -146,7 +146,7 @@ CREATE TABLE public.app_symbol_files (
     size bigint NOT NULL,
     data bytea NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT app_symbol_files_kind_check CHECK ((kind = ANY (ARRAY['proguard'::text, 'dsym'::text])))
+    CONSTRAINT app_symbol_files_kind_check CHECK ((kind = ANY (ARRAY['proguard'::text, 'dsym'::text, 'dart'::text])))
 );
 
 
@@ -1007,4 +1007,5 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20261031090000'),
     ('20261114100000'),
     ('20261124234500'),
-    ('20261210100000');
+    ('20261210100000'),
+    ('20261211100000');

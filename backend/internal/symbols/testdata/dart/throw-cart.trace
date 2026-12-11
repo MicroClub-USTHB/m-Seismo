@@ -1,0 +1,16 @@
+*** *** *** *** *** *** *** *** *** *** *** *** *** *** *** ***
+pid: 59617, tid: 8439732416, name io.flutter.platform
+os: macos arch: arm64 comp: no sim: no
+build_id: 'ec7e40d5cb5b3c238b2b8cd468868325'
+isolate_dso_base: 105f28000, vm_dso_base: 105f28000
+isolate_instructions: 105f32c40, vm_instructions: 105f28440
+    #00 abs 0000000105f6d3cb _kDartIsolateSnapshotInstructions+0x3a78b
+    #01 abs 0000000105f6d397 _kDartIsolateSnapshotInstructions+0x3a757
+    #02 abs 0000000105f7986b _kDartIsolateSnapshotInstructions+0x46c2b
+    #03 abs 0000000105f6d3e7 _kDartIsolateSnapshotInstructions+0x3a7a7
+    #04 abs 0000000105f7a6af _kDartIsolateSnapshotInstructions+0x47a6f
+    #05 abs 0000000105f4a06b _kDartIsolateSnapshotInstructions+0x1742b
+    #06 abs 0000000105f7a6af _kDartIsolateSnapshotInstructions+0x47a6f
+    #07 abs 0000000105f6d7ef _kDartIsolateSnapshotInstructions+0x3abaf
+    #08 abs 0000000105f7a40b _kDartIsolateSnapshotInstructions+0x477cb
+    #09 abs 0000000105f4ad5b _kDartIsolateSnapshotInstructions+0x1811b
