@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/ingest"
 )
@@ -36,9 +37,21 @@ type dartImage struct {
 	isolateSize uint64
 	vmSize      uint64
 
+	// mu guards what is read from the DWARF after opening: the image is
+	// shared by the reports of a build that are being processed together,
+	// and debug/dwarf makes no promise about concurrent use.
+	mu    sync.Mutex
 	data  *dwarf.Data
 	funcs []dartFunc
 	names map[dwarf.Offset]string
+	// tables are the line tables already opened, by unit.
+	tables map[dwarf.Offset]*lineTable
+}
+
+// A lineTable is the line program of one unit, opened once.
+type lineTable struct {
+	reader *dwarf.LineReader
+	files  []*dwarf.LineFile
 }
 
 // A dartFunc is a function that has code: the range of its addresses, and
@@ -64,7 +77,7 @@ func openDart(data []byte) ([]*dartImage, error) {
 	var images []*dartImage
 	budget := maxDebugFileSize
 	for _, f := range zr.File {
-		if f.FileInfo().IsDir() || !strings.HasSuffix(f.Name, ".symbols") {
+		if f.FileInfo().IsDir() || !strings.HasSuffix(f.Name, ".symbols") || isArchiveJunk(f.Name) {
 			continue
 		}
 		if f.UncompressedSize64 > math.MaxInt64 || int64(f.UncompressedSize64) > budget {
@@ -87,20 +100,26 @@ func openDart(data []byte) ([]*dartImage, error) {
 	return images, nil
 }
 
+// isArchiveJunk is an entry a file manager adds to a zip: the resource fork
+// Finder keeps under __MACOSX/, named like the file it belongs to.
+func isArchiveJunk(name string) bool {
+	return strings.HasPrefix(name, "__MACOSX/") || strings.HasPrefix(path.Base(name), "._")
+}
+
 func openDartELF(data []byte) (*dartImage, error) {
 	f, err := elf.NewFile(bytes.NewReader(data))
 	if err != nil {
 		return nil, err
 	}
-	img := &dartImage{arch: archOf(f), names: map[dwarf.Offset]string{}}
+	img := &dartImage{arch: archOf(f), names: map[dwarf.Offset]string{}, tables: map[dwarf.Offset]*lineTable{}}
 
 	syms, _ := f.Symbols()
 	dyn, _ := f.DynamicSymbols()
 	for _, s := range append(syms, dyn...) {
-		switch s.Name {
-		case "_kDartIsolateSnapshotInstructions":
+		switch {
+		case s.Name == "_kDartIsolateSnapshotInstructions":
 			img.isolate, img.isolateSize = s.Value, s.Size
-		case "_kDartVmSnapshotInstructions":
+		case strings.EqualFold(s.Name, "_kDartVmSnapshotInstructions"):
 			img.vm, img.vmSize = s.Value, s.Size
 		}
 	}
@@ -206,6 +225,9 @@ func (img *dartImage) resolve(pc uint64, returnAddress bool) []dartFrame {
 		// The address a call returns to can already be the next line.
 		pc--
 	}
+	img.mu.Lock()
+	defer img.mu.Unlock()
+
 	i := sort.Search(len(img.funcs), func(i int) bool { return img.funcs[i].low > pc }) - 1
 	if i < 0 || pc >= img.funcs[i].high {
 		return nil
@@ -228,28 +250,35 @@ func (img *dartImage) resolve(pc uint64, returnAddress bool) []dartFrame {
 		callCol  int64
 	}
 	levels := []level{{name: img.nameOf(top)}}
-	var walk func()
-	walk = func() {
+	// walk looks in the children of the entry just read for the call inlined
+	// at pc, and reports whether it found one. A call can sit in a block.
+	var walk func() bool
+	walk = func() bool {
 		for {
 			e, err := r.Next()
 			if err != nil || e == nil || e.Tag == 0 {
-				return
+				return false
 			}
-			if e.Tag != dwarf.TagInlinedSubroutine || !img.covers(e, pc) {
+			switch {
+			case e.Tag == dwarf.TagLexDwarfBlock && img.covers(e, pc):
+				if e.Children && walk() {
+					return true
+				}
+			case e.Tag == dwarf.TagInlinedSubroutine && img.covers(e, pc):
+				cf, _ := e.Val(dwarf.AttrCallFile).(int64)
+				cl, _ := e.Val(dwarf.AttrCallLine).(int64)
+				cc, _ := e.Val(dwarf.AttrCallColumn).(int64)
+				levels[len(levels)-1].callFile, levels[len(levels)-1].callLine, levels[len(levels)-1].callCol = cf, cl, cc
+				levels = append(levels, level{name: img.nameOf(e)})
+				if e.Children {
+					walk()
+				}
+				return true
+			default:
 				if e.Children {
 					r.SkipChildren()
 				}
-				continue
 			}
-			cf, _ := e.Val(dwarf.AttrCallFile).(int64)
-			cl, _ := e.Val(dwarf.AttrCallLine).(int64)
-			cc, _ := e.Val(dwarf.AttrCallColumn).(int64)
-			levels[len(levels)-1].callFile, levels[len(levels)-1].callLine, levels[len(levels)-1].callCol = cf, cl, cc
-			levels = append(levels, level{name: img.nameOf(e)})
-			if e.Children {
-				walk()
-			}
-			return
 		}
 	}
 	if top.Children {
@@ -257,19 +286,12 @@ func (img *dartImage) resolve(pc uint64, returnAddress bool) []dartFrame {
 	}
 
 	// The line table of the unit.
-	ur := img.data.Reader()
-	ur.Seek(fn.unit)
-	unit, err := ur.Next()
 	var files []*dwarf.LineFile
 	var entry dwarf.LineEntry
 	haveEntry := false
-	if err == nil && unit != nil {
-		if lr, err := img.data.LineReader(unit); err == nil && lr != nil {
-			if lr.SeekPC(pc, &entry) == nil {
-				haveEntry = true
-			}
-			files = lr.Files()
-		}
+	if lt := img.table(fn.unit); lt != nil {
+		haveEntry = lt.reader.SeekPC(pc, &entry) == nil
+		files = lt.files
 	}
 	fileName := func(i int64) string {
 		if i >= 0 && int(i) < len(files) && files[i] != nil {
@@ -292,6 +314,23 @@ func (img *dartImage) resolve(pc uint64, returnAddress bool) []dartFrame {
 		out = append(out, f)
 	}
 	return out
+}
+
+// table opens the line program of a unit, once.
+func (img *dartImage) table(unit dwarf.Offset) *lineTable {
+	if lt, ok := img.tables[unit]; ok {
+		return lt
+	}
+	var lt *lineTable
+	ur := img.data.Reader()
+	ur.Seek(unit)
+	if e, err := ur.Next(); err == nil && e != nil {
+		if lr, err := img.data.LineReader(e); err == nil && lr != nil {
+			lt = &lineTable{reader: lr, files: lr.Files()}
+		}
+	}
+	img.tables[unit] = lt
+	return lt
 }
 
 // covers reports whether the code of an entry holds pc.
@@ -450,6 +489,17 @@ var (
 	flutterPkg = regexp.MustCompile(`/packages/(flutter[A-Za-z0-9_]*)/lib/(.+)$`)
 )
 
+// engineUIFiles are the files of the engine's lib/ui, the dart:ui library.
+var engineUIFiles = map[string]bool{
+	"annotations.dart": true, "channel_buffers.dart": true, "compositing.dart": true,
+	"geometry.dart": true, "hash_codes.dart": true, "hooks.dart": true,
+	"isolate_name_server.dart": true, "key.dart": true, "lerp.dart": true,
+	"math.dart": true, "natives.dart": true, "painting.dart": true,
+	"platform_dispatcher.dart": true, "platform_isolate.dart": true, "plugins.dart": true,
+	"pointer.dart": true, "semantics.dart": true, "setup_hooks.dart": true,
+	"text.dart": true, "ui.dart": true, "window.dart": true,
+}
+
 // dartURI gives a source path the form Dart uses for it: dart: for the SDK
 // and the engine, package: for the Flutter framework and pub packages, so
 // they tell the app's own code from the rest. The app's files stay as they
@@ -465,8 +515,10 @@ func dartURI(p string) string {
 	if i := strings.Index(p, "third_party/dart/sdk/lib/"); i >= 0 {
 		return "dart:" + p[i+len("third_party/dart/sdk/lib/"):]
 	}
-	if strings.HasPrefix(p, "lib/ui/") {
-		return "dart:ui/" + strings.TrimPrefix(p, "lib/ui/")
+	if name, ok := strings.CutPrefix(p, "lib/ui/"); ok && engineUIFiles[name] {
+		// The engine's files have no directory above them, and an app can
+		// have a lib/ui of its own.
+		return "dart:ui/" + name
 	}
 	if m := flutterPkg.FindStringSubmatch(p); m != nil {
 		return "package:" + m[1] + "/" + m[2]
