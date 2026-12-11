@@ -73,6 +73,8 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("attachments.link_ttl", "168h")
 	v.SetDefault("symbols.max_upload_mb", 100)
 
+	v.SetDefault("alerts.allow_insecure_urls", false)
+
 	v.SetDefault("coordinator.enabled", false)
 	v.SetDefault("coordinator.addr", ":9443")
 	v.SetDefault("coordinator.tls_cert_file", "")
