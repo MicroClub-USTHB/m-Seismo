@@ -1,6 +1,8 @@
 // Thin fetch wrapper for the m-Seismo backend (backend/docs/gitlab-bitbucket.md,
 // backend/bruno). Every request/response body is JSON; errors are always
 // `{"error": "..."}` (backend/bruno/collection.bru).
+import { dispositionFilename } from './download'
+
 const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8080/api/v1'
 
 export class ApiError extends Error {
@@ -18,13 +20,17 @@ export function setAuthToken(token: string | null) {
   authToken = token
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+function send(path: string, init?: RequestInit): Promise<Response> {
   const headers = new Headers(init?.headers)
-  headers.set('Accept', 'application/json')
+  if (!headers.has('Accept')) headers.set('Accept', 'application/json')
   if (init?.body) headers.set('Content-Type', 'application/json')
   if (authToken) headers.set('Authorization', `Bearer ${authToken}`)
 
-  const res = await fetch(`${BASE_URL}${path}`, { ...init, headers })
+  return fetch(`${BASE_URL}${path}`, { ...init, headers })
+}
+
+/** Reads a JSON response, or throws an ApiError with the backend's message. */
+async function parse<T>(res: Response): Promise<T> {
   if (res.status === 204) return undefined as T
 
   const text = await res.text()
@@ -43,6 +49,16 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return data as T
 }
 
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  return parse<T>(await send(path, init))
+}
+
+/** A file sent by the backend, with the name it suggests, if any. */
+export interface DownloadedFile {
+  blob: Blob
+  filename: string | null
+}
+
 export const api = {
   get: <T>(path: string) => request<T>(path),
   post: <T>(path: string, body?: unknown) =>
@@ -52,6 +68,13 @@ export const api = {
   put: <T>(path: string, body?: unknown) =>
     request<T>(path, { method: 'PUT', body: body !== undefined ? JSON.stringify(body) : undefined }),
   delete: <T>(path: string) => request<T>(path, { method: 'DELETE' }),
+  /** Fetches a file. An `<a href>` cannot do this, it would not carry the
+   * bearer token. Errors are still JSON, like every other call. */
+  download: async (path: string): Promise<DownloadedFile> => {
+    const res = await send(path, { headers: { Accept: '*/*' } })
+    if (!res.ok) return parse<never>(res)
+    return { blob: await res.blob(), filename: dispositionFilename(res.headers.get('Content-Disposition')) }
+  },
 }
 
 export interface Owner {
