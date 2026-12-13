@@ -155,3 +155,35 @@ jobs:
 
       - name: Build debug APK
         run: flutter build apk --debug
+
+  android-agp8:
+    # Most apps in the wild still use AGP 8, where Kotlin is a separate Gradle
+    # plugin. A fresh app from an AGP 8 Flutter template must build with the SDK.
+    name: Android build (AGP 8 app)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: "3.41.6"
+          cache: true
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Create an AGP 8 app that depends on the SDK
+        run: |
+          flutter create --platforms android --project-name agp8_app "$RUNNER_TEMP/agp8_app"
+          grep -q 'com.android.application") version "8\.' "$RUNNER_TEMP/agp8_app/android/settings.gradle.kts"
+          cd "$RUNNER_TEMP/agp8_app"
+          flutter pub add m_seismo --path "$GITHUB_WORKSPACE/sdks/flutter"
+
+      - name: Build debug APK
+        working-directory: ${{ runner.temp }}/agp8_app
+        run: flutter build apk --debug
