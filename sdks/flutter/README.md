@@ -15,11 +15,15 @@ A thin Flutter bridge over the native m-Seismo Swift (iOS) and Kotlin
 - Dart 3.6 or newer.
 - iOS 13 or newer.
 - Android 7.0 (API 24) or newer, `compileSdk` 36, Java 17.
-- A full m-Seismo checkout. The package uses a `path:` dependency and is not
-  publishable to pub.dev until the native packaging strategy changes.
+- AGP 8 or AGP 9. The plugin applies the Kotlin Gradle plugin itself on
+  AGP 8 and relies on AGP's built-in Kotlin on AGP 9.
 
-The Android build is tested with Flutter 3.44.8, which is where the current
-Flutter Gradle templates use AGP 9.
+The package is not on pub.dev: it compiles the native SDK sources from the
+m-Seismo repository, so it is installed from Git (see
+[Installation](#installation)).
+
+CI builds the example app with Flutter 3.44.8 (AGP 9) and a fresh app from
+Flutter 3.41.6 (AGP 8).
 
 ## How the native SDKs are linked
 
@@ -59,15 +63,28 @@ fallback described in [CocoaPods fallback](#cocoapods-fallback).
 
 ## Installation
 
-Add the package with a local path:
+Add the package from the m-Seismo repository, pinned to a release tag:
+
+```yaml
+dependencies:
+  m_seismo:
+    git:
+      url: https://github.com/MicroClub-USTHB/m-Seismo.git
+      path: sdks/flutter
+      ref: <release tag>
+```
+
+Then run `flutter pub get`. Pub fetches the whole repository, so the plugin
+finds the native sources under `sdks/ios` and `sdks/android`. To update the
+SDK, change `ref` to a newer tag.
+
+When working on the SDK itself, use a local checkout instead:
 
 ```yaml
 dependencies:
   m_seismo:
     path: /path/to/m-Seismo/sdks/flutter
 ```
-
-Then run `flutter pub get`.
 
 The iOS plugin is CocoaPods-only. If your project uses Flutter's Swift
 Package Manager mode, Flutter automatically falls back to CocoaPods for
@@ -260,7 +277,8 @@ flutter build apk --debug
 ```
 
 The Flutter CI workflow also checks Pigeon drift for the Dart, Swift and
-Kotlin outputs, runs the Dart checks and builds the example APK.
+Kotlin outputs, runs the Dart checks, builds the example APK (AGP 9) and
+builds a fresh AGP 8 app that depends on the SDK.
 
 ## CocoaPods fallback
 
