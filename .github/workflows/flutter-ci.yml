@@ -108,7 +108,8 @@ jobs:
             status=0
             perl -e 'alarm shift; exec @ARGV' 600 \
               flutter test integration_test -d "$UDID" -v > "$log" 2>&1 || status=$?
-            grep -E '^[0-9:]+ [+-]' "$log" | tail -n 20 || true
+            # Results: GitHub reporter on CI (✅ ❌ 🎉), compact one locally.
+            grep -E '✅|❌|🎉|^[0-9:]+ [+-]' "$log" | tail -n 20 || true
             if [ "$status" -eq 0 ]; then
               exit 0
             fi
