@@ -64,6 +64,8 @@ jobs:
   ios:
     name: iOS build and integration test
     runs-on: macos-latest
+    # A hung simulator must fail the job, not hold a macOS runner for 6 hours.
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: sdks/flutter/example
@@ -84,6 +86,7 @@ jobs:
 
       - name: Boot iOS simulator
         id: sim
+        timeout-minutes: 15
         run: |
           udid=$(xcrun simctl list devices available -j \
             | jq -r '[.devices | to_entries[] | select(.key | contains("iOS")) | .value[] | select(.name == "iPhone 17")][0].udid')
@@ -92,7 +95,38 @@ jobs:
           echo "udid=$udid" >> "$GITHUB_OUTPUT"
 
       - name: Integration test
-        run: flutter test integration_test -d "${{ steps.sim.outputs.udid }}"
+        timeout-minutes: 25
+        env:
+          UDID: ${{ steps.sim.outputs.udid }}
+        run: |
+          # On the hosted runner the test sometimes never starts and waits
+          # forever. A run takes about 4 minutes, so an attempt gets 10. A
+          # hung attempt (killed by the alarm: exit 142) is tried once more;
+          # a test that fails is not.
+          for attempt in 1 2; do
+            log="$RUNNER_TEMP/integration-test-$attempt.log"
+            status=0
+            perl -e 'alarm shift; exec @ARGV' 600 \
+              flutter test integration_test -d "$UDID" -v > "$log" 2>&1 || status=$?
+            # Results: GitHub reporter on CI (✅ ❌ 🎉), compact one locally.
+            grep -E '✅|❌|🎉|^[0-9:]+ [+-]' "$log" | tail -n 20 || true
+            if [ "$status" -eq 0 ]; then
+              exit 0
+            fi
+            tail -n 100 "$log"
+            if [ "$status" -ne 142 ]; then
+              exit "$status"
+            fi
+            echo "::warning::Integration test attempt $attempt hung for 10 minutes"
+          done
+          exit 1
+
+      - name: Upload integration test logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-integration-test-logs
+          path: ${{ runner.temp }}/integration-test-*.log
 
   android:
     name: Android build
