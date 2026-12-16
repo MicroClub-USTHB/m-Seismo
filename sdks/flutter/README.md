@@ -13,7 +13,7 @@ A thin Flutter bridge over the native m-Seismo Swift (iOS) and Kotlin
 
 - Flutter 3.24 or newer.
 - Dart 3.6 or newer.
-- iOS 13 or newer.
+- iOS 15 or newer.
 - Android 7.0 (API 24) or newer, `compileSdk` 36, Java 17.
 - AGP 8 or AGP 9. The plugin applies the Kotlin Gradle plugin itself on
   AGP 8 and relies on AGP's built-in Kotlin on AGP 9.
@@ -92,8 +92,30 @@ this plugin because it has a podspec and no `Package.swift`.
 
 ### Host app configuration
 
-iOS: add motion usage text to `ios/Runner/Info.plist` so the shake trigger
-can use CoreMotion:
+iOS: the plugin needs iOS 15 or newer. Set it in `ios/Podfile`:
+
+```ruby
+platform :ios, '15.0'
+```
+
+Recent Xcode versions refuse targets below iOS 15, and the `Flutter` pod of
+some Flutter versions still says iOS 13. If the build stops on
+`IPHONEOS_DEPLOYMENT_TARGET is set to 13.0`, raise every pod in the
+`post_install` block of the same file:
+
+```ruby
+post_install do |installer|
+  installer.pods_project.targets.each do |target|
+    flutter_additional_ios_build_settings(target)
+    target.build_configurations.each do |config|
+      config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '15.0'
+    end
+  end
+end
+```
+
+Add motion usage text to `ios/Runner/Info.plist` so the shake trigger can
+use CoreMotion:
 
 ```xml
 <key>NSMotionUsageDescription</key>
