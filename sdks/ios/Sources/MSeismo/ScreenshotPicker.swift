@@ -4,7 +4,7 @@ import UIKit
 
 /// Lets the reporter attach an existing screenshot from their photo
 /// library. Uses `UIImagePickerController` (not the newer `PhotosPicker`,
-/// iOS 16+) to match this package's iOS 13 floor.
+/// iOS 16+), which is above this package's iOS 15 floor.
 struct ScreenshotPicker: UIViewControllerRepresentable {
     let onPick: (UIImage) -> Void
 

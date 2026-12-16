@@ -23,7 +23,7 @@ the native MSeismo package separately.
 
   s.dependency 'Flutter'
   s.frameworks = 'SwiftUI', 'UIKit', 'Network', 'Combine', 'CoreMotion'
-  s.platform = :ios, '13.0'
+  s.platform = :ios, '15.0'
   s.swift_version = '5.7'
 
   # Flutter.framework does not contain an i386 slice.
