@@ -3,12 +3,14 @@ package symbols
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/db"
+	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/ingest"
 	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/testenv"
 )
 
@@ -120,4 +122,48 @@ func TestServiceOnPostgres(t *testing.T) {
 			t.Errorf("%d files left after the app was deleted", left)
 		}
 	})
+}
+
+// The dart kind needs the migration that allows it: this stores and uses a
+// file on the real database.
+func TestDartOnPostgres(t *testing.T) {
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, testenv.DatabaseURL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	q := db.New(pool)
+
+	owner, err := q.CreateOwner(ctx, db.CreateOwnerParams{
+		Email: fmt.Sprintf("symbols-dart-%d@example.com", time.Now().UnixNano()), PasswordHash: "x", Name: "test",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := pool.Exec(ctx, "DELETE FROM owners WHERE id = $1", owner.ID); err != nil {
+			t.Error(err)
+		}
+	})
+	app, err := q.CreateApp(ctx, db.CreateAppParams{OwnerID: owner.ID, Name: "app", Platform: db.AppPlatformAndroid, BundleID: "com.example.flutter"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(q)
+
+	if _, err := svc.Upload(ctx, owner.ID, app.ID, Upload{Kind: KindDart, Version: "1.0.0", Build: "7", Name: "app.android-arm64.symbols", Data: dartFixtureBytes(t)}); err != nil {
+		t.Fatalf("Upload: %v", err)
+	}
+	r := &ingest.Report{
+		Platform: "android",
+		Release:  &ingest.Release{Version: "1.0.0", Build: "7"},
+		Crash:    &ingest.Crash{Type: "FlutterError", StackTrace: lines(t, "throw-cart.trace")},
+	}
+	if !svc.Symbolicate(ctx, app.ID, r) {
+		t.Fatal("Symbolicate changed nothing")
+	}
+	if !strings.Contains(strings.Join(r.Crash.StackTrace, "\n"), "loadCart (") {
+		t.Errorf("no loadCart in\n%s", strings.Join(r.Crash.StackTrace, "\n"))
+	}
 }

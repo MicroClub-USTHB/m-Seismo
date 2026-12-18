@@ -181,7 +181,7 @@ CREATE TABLE public.app_symbol_files (
     size bigint NOT NULL,
     data bytea NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT app_symbol_files_kind_check CHECK ((kind = ANY (ARRAY['proguard'::text, 'dsym'::text])))
+    CONSTRAINT app_symbol_files_kind_check CHECK ((kind = ANY (ARRAY['proguard'::text, 'dsym'::text, 'dart'::text])))
 );
 
 

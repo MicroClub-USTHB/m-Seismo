@@ -78,7 +78,7 @@ var (
 	// its symbols tell it apart.
 	systemFrame = regexp.MustCompile(`^\d+\s+(CoreFoundation|Foundation|UIKitCore|SwiftUI|SwiftUICore|GraphicsServices|FrontBoardServices|CFNetwork|Combine|libobjc\S*|libsystem\S*|libdispatch\S*|libc\+\+\S*|libswift\S*|dyld)\s` +
 		`|^(at\s+)?(java|javax|kotlin|kotlinx|android|androidx|dalvik|libcore|sun|com\.android|com\.google\.android|org\.microclub\.mseismo)\.` +
-		`|_kDartVMSnapshotInstructions|node_modules/|\[native code\]|\(native\)|\((dart:|package:(flutter|flutter_test|flutter_driver|flutter_localizations|flutter_web_plugins|m_seismo)/)|\$s7MSeismo|\bCrashReporter\.|\bMSeismo\.|\$sIe|\bthunk for `)
+		`|_kDart(?:Vm|VM)SnapshotInstructions|node_modules/|\[native code\]|\(native\)|\((dart:|package:(flutter|flutter_test|flutter_driver|flutter_localizations|flutter_web_plugins|m_seismo)/)|\$s7MSeismo|\bCrashReporter\.|\bMSeismo\.|\$sIe|\bthunk for `)
 
 	// "4   MyApp  0x0000000104804e98 MyApp_main + 1556": the module, then the
 	// symbol, for a frame with no more than one word as its function.

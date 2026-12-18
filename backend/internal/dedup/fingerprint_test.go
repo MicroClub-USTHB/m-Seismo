@@ -344,3 +344,19 @@ func TestFlutterSDKPackages(t *testing.T) {
 		}
 	}
 }
+
+// The VM's code is the engine's, not the app's. Dart prints its symbol as
+// _kDartVmSnapshotInstructions. Taken for the app's, its offsets would split
+// one bug whenever the engine's frames differ.
+func TestDartVMSnapshotFramesAreSystem(t *testing.T) {
+	trace := func(vmOffset string) *ingest.Report {
+		return crash("macos", "FlutterError", "",
+			"    #00 abs 0000000119558913 _kDartVmSnapshotInstructions+0x"+vmOffset,
+			"    #01 abs 0000000119558914 _kDartIsolateSnapshotInstructions+0x39cd3",
+			"    #02 abs 0000000119558915 _kDartIsolateSnapshotInstructions+0x39c9f")
+	}
+	a, b := trace("1a2b"), trace("9999")
+	if Fingerprint(a) == "" || Fingerprint(a) != Fingerprint(b) {
+		t.Error("the VM's frames are taken for the app's")
+	}
+}

@@ -25,6 +25,16 @@ plugins {
     id("com.android.library")
 }
 
+// AGP 9 compiles Kotlin itself, unless the app sets android.builtInKotlin=false.
+// Apps still on AGP 8 need the Kotlin plugin applied here.
+val agpMajor = com.android.Version.ANDROID_GRADLE_PLUGIN_VERSION.substringBefore('.').toInt()
+val builtInKotlin = providers.gradleProperty("android.builtInKotlin")
+    .map { it.toBoolean() }
+    .getOrElse(agpMajor >= 9)
+if (agpMajor < 9 || !builtInKotlin) {
+    apply(plugin = "org.jetbrains.kotlin.android")
+}
+
 android {
     namespace = "org.microclub.mseismo"
 
@@ -55,8 +65,6 @@ android {
     }
 }
 
-kotlin {
-    compilerOptions {
-        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
-    }
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile>().configureEach {
+    compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
 }

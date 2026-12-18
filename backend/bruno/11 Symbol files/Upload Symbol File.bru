@@ -20,8 +20,9 @@ body:multipart-form {
 docs {
   201 with the stored file (id, kind, version, build, name, size,
   created_at). `kind` is `proguard` for an Android R8/ProGuard
-  `mapping.txt`, or `dsym` for a zipped iOS `.dSYM` bundle (the DWARF file
-  inside it is accepted too). `build` is optional: without it the file is
+  `mapping.txt`, `dsym` for a zipped iOS `.dSYM` bundle (the DWARF file
+  inside it is accepted too), or `dart` for the `.symbols` file of an
+  obfuscated Flutter build (or a zip of the files of several processors). `build` is optional: without it the file is
   used for every build of the version that has no file of its own.
 
   Uploading again for the same kind, version and build replaces the file.

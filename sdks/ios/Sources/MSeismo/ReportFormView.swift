@@ -6,7 +6,7 @@ import UIKit
 /// the reporter can dismiss it at any time without sending (FR-13).
 ///
 /// Written against iOS 13 APIs only (no `TextEditor`/`.toolbar`/`Label`,
-/// which need iOS 14+) to match this package's deployment target. Colors
+/// which need iOS 14+), from when the package supported iOS 13. Colors
 /// are left to the system default (`accentColor`) rather than hardcoded,
 /// so the sheet picks up whatever theme the host app has set.
 public struct ReportFormView: View {

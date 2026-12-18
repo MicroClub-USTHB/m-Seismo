@@ -13,13 +13,17 @@ A thin Flutter bridge over the native m-Seismo Swift (iOS) and Kotlin
 
 - Flutter 3.24 or newer.
 - Dart 3.6 or newer.
-- iOS 13 or newer.
+- iOS 15 or newer.
 - Android 7.0 (API 24) or newer, `compileSdk` 36, Java 17.
-- A full m-Seismo checkout. The package uses a `path:` dependency and is not
-  publishable to pub.dev until the native packaging strategy changes.
+- AGP 8 or AGP 9. The plugin applies the Kotlin Gradle plugin itself on
+  AGP 8 and relies on AGP's built-in Kotlin on AGP 9.
 
-The Android build is tested with Flutter 3.44.8, which is where the current
-Flutter Gradle templates use AGP 9.
+The package is not on pub.dev: it compiles the native SDK sources from the
+m-Seismo repository, so it is installed from Git (see
+[Installation](#installation)).
+
+CI builds the example app with Flutter 3.44.8 (AGP 9) and a fresh app from
+Flutter 3.41.6 (AGP 8).
 
 ## How the native SDKs are linked
 
@@ -59,7 +63,22 @@ fallback described in [CocoaPods fallback](#cocoapods-fallback).
 
 ## Installation
 
-Add the package with a local path:
+Add the package from the m-Seismo repository, pinned to a release tag:
+
+```yaml
+dependencies:
+  m_seismo:
+    git:
+      url: https://github.com/MicroClub-USTHB/m-Seismo.git
+      path: sdks/flutter
+      ref: <release tag>
+```
+
+Then run `flutter pub get`. Pub fetches the whole repository, so the plugin
+finds the native sources under `sdks/ios` and `sdks/android`. To update the
+SDK, change `ref` to a newer tag.
+
+When working on the SDK itself, use a local checkout instead:
 
 ```yaml
 dependencies:
@@ -67,16 +86,36 @@ dependencies:
     path: /path/to/m-Seismo/sdks/flutter
 ```
 
-Then run `flutter pub get`.
-
 The iOS plugin is CocoaPods-only. If your project uses Flutter's Swift
 Package Manager mode, Flutter automatically falls back to CocoaPods for
 this plugin because it has a podspec and no `Package.swift`.
 
 ### Host app configuration
 
-iOS: add motion usage text to `ios/Runner/Info.plist` so the shake trigger
-can use CoreMotion:
+iOS: the plugin needs iOS 15 or newer. Set it in `ios/Podfile`:
+
+```ruby
+platform :ios, '15.0'
+```
+
+Recent Xcode versions refuse targets below iOS 15, and the `Flutter` pod of
+some Flutter versions still says iOS 13. If the build stops on
+`IPHONEOS_DEPLOYMENT_TARGET is set to 13.0`, raise every pod in the
+`post_install` block of the same file:
+
+```ruby
+post_install do |installer|
+  installer.pods_project.targets.each do |target|
+    flutter_additional_ios_build_settings(target)
+    target.build_configurations.each do |config|
+      config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '15.0'
+    end
+  end
+end
+```
+
+Add motion usage text to `ios/Runner/Info.plist` so the shake trigger can
+use CoreMotion:
 
 ```xml
 <key>NSMotionUsageDescription</key>
@@ -260,7 +299,8 @@ flutter build apk --debug
 ```
 
 The Flutter CI workflow also checks Pigeon drift for the Dart, Swift and
-Kotlin outputs, runs the Dart checks and builds the example APK.
+Kotlin outputs, runs the Dart checks, builds the example APK (AGP 9) and
+builds a fresh AGP 8 app that depends on the SDK.
 
 ## CocoaPods fallback
 

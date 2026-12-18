@@ -100,7 +100,7 @@ files the issue for you:
 
 | Platform | Package | Location |
 |---|---|---|
-| iOS 13+ | Swift Package `MSeismo` | [`sdks/ios`](sdks/ios) |
+| iOS 15+ | Swift Package `MSeismo` | [`sdks/ios`](sdks/ios) |
 | Android 7.0+ (API 24) | Kotlin library | [`sdks/android`](sdks/android) |
 | Flutter (iOS and Android) | `m_seismo` plugin over the native SDKs | [`sdks/flutter`](sdks/flutter) |
 | Web | `@m-seismo/web` | [`sdks/web`](sdks/web) |
