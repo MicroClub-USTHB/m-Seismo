@@ -266,6 +266,23 @@ func (q *Queries) ListAlertTargetsForIssue(ctx context.Context, arg ListAlertTar
 	return items, nil
 }
 
+const lockProjectAlertDestinations = `-- name: LockProjectAlertDestinations :one
+SELECT id FROM projects
+WHERE id = $1
+FOR NO KEY UPDATE
+`
+
+// Makes the requests that add a destination to one project wait for each
+// other, so the count they check is still true when they insert. Run it in
+// the transaction of the insert. NO KEY UPDATE leaves the rest of the
+// project's writes alone, the reports of its apps included.
+func (q *Queries) LockProjectAlertDestinations(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, lockProjectAlertDestinations, id)
+	var id_2 uuid.UUID
+	err := row.Scan(&id_2)
+	return id_2, err
+}
+
 const updateAlertDestination = `-- name: UpdateAlertDestination :one
 UPDATE alert_destinations
 SET kind = $3,

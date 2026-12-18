@@ -125,6 +125,11 @@ type Querier interface {
 	// tried, with the repository each one sends to and its template's content,
 	// when it has one.
 	ListRoutingRulesForApp(ctx context.Context, appID uuid.UUID) ([]ListRoutingRulesForAppRow, error)
+	// Makes the requests that add a destination to one project wait for each
+	// other, so the count they check is still true when they insert. Run it in
+	// the transaction of the insert. NO KEY UPDATE leaves the rest of the
+	// project's writes alone, the reports of its apps included.
+	LockProjectAlertDestinations(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	MarkReportFailed(ctx context.Context, arg MarkReportFailedParams) error
 	MarkReportProcessed(ctx context.Context, id uuid.UUID) error
 	MarkReportQueued(ctx context.Context, id uuid.UUID) error

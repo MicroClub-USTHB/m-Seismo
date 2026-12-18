@@ -12,6 +12,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/apperr"
 	"github.com/MicroClub-USTHB/m-Seismo/backend/internal/db"
@@ -99,6 +101,8 @@ type Limiter interface {
 // Service manages the alert destinations of an owner's projects and sends
 // their alerts.
 type Service struct {
+	// pool opens the transaction of Create.
+	pool   *pgxpool.Pool
 	q      db.Querier
 	cipher *secrets.Cipher
 	sender *Sender
@@ -108,8 +112,8 @@ type Service struct {
 	sending sync.WaitGroup
 }
 
-func NewService(q db.Querier, cipher *secrets.Cipher, sender *Sender, limiter Limiter) *Service {
-	return &Service{q: q, cipher: cipher, sender: sender, limiter: limiter}
+func NewService(pool *pgxpool.Pool, q db.Querier, cipher *secrets.Cipher, sender *Sender, limiter Limiter) *Service {
+	return &Service{pool: pool, q: q, cipher: cipher, sender: sender, limiter: limiter}
 }
 
 // List returns the project's destinations, oldest first.
@@ -135,13 +139,6 @@ func (s *Service) Create(ctx context.Context, ownerID, projectID uuid.UUID, in I
 	if in.Kind == nil || in.URL == nil {
 		return Destination{}, apperr.Invalid("kind and url are required")
 	}
-	existing, err := s.q.ListAlertDestinations(ctx, projectID)
-	if err != nil {
-		return Destination{}, err
-	}
-	if len(existing) >= maxDestinations {
-		return Destination{}, apperr.Invalid(fmt.Sprintf("a project can have at most %d alert destinations", maxDestinations))
-	}
 
 	// The ID is chosen here because the sealed address is bound to it.
 	row := db.AlertDestination{
@@ -155,17 +152,36 @@ func (s *Service) Create(ctx context.Context, ownerID, projectID uuid.UUID, in I
 	if err := s.apply(&row, in); err != nil {
 		return Destination{}, err
 	}
-	created, err := s.q.CreateAlertDestination(ctx, db.CreateAlertDestinationParams{
-		ID:                 row.ID,
-		ProjectID:          row.ProjectID,
-		Kind:               row.Kind,
-		Name:               row.Name,
-		UrlCiphertext:      row.UrlCiphertext,
-		UrlHost:            row.UrlHost,
-		Events:             row.Events,
-		SpikeThreshold:     row.SpikeThreshold,
-		SpikeWindowMinutes: row.SpikeWindowMinutes,
-		Enabled:            row.Enabled,
+
+	// The count and the insert share one transaction that holds the
+	// project's lock, so requests arriving together cannot each see a free
+	// place and take the project over maxDestinations.
+	var created db.AlertDestination
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := db.New(tx)
+		if _, err := q.LockProjectAlertDestinations(ctx, projectID); err != nil {
+			return err
+		}
+		existing, err := q.ListAlertDestinations(ctx, projectID)
+		if err != nil {
+			return err
+		}
+		if len(existing) >= maxDestinations {
+			return apperr.Invalid(fmt.Sprintf("a project can have at most %d alert destinations", maxDestinations))
+		}
+		created, err = q.CreateAlertDestination(ctx, db.CreateAlertDestinationParams{
+			ID:                 row.ID,
+			ProjectID:          row.ProjectID,
+			Kind:               row.Kind,
+			Name:               row.Name,
+			UrlCiphertext:      row.UrlCiphertext,
+			UrlHost:            row.UrlHost,
+			Events:             row.Events,
+			SpikeThreshold:     row.SpikeThreshold,
+			SpikeWindowMinutes: row.SpikeWindowMinutes,
+			Enabled:            row.Enabled,
+		})
+		return err
 	})
 	if err != nil {
 		return Destination{}, err

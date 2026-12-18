@@ -36,7 +36,7 @@ func testCipher(t *testing.T) *secrets.Cipher {
 func ptr[T any](v T) *T { return &v }
 
 func TestApplyValidates(t *testing.T) {
-	s := NewService(nil, testCipher(t), NewSender(false), nil)
+	s := NewService(nil, nil, testCipher(t), NewSender(false), nil)
 	valid := func() db.AlertDestination {
 		return db.AlertDestination{ID: uuid.New(), Kind: KindSlack, Name: "team", UrlHost: "hooks.slack.com", Events: eventNames(allEvents), SpikeThreshold: 10, SpikeWindowMinutes: 60}
 	}
@@ -186,7 +186,7 @@ func TestServiceOnPostgres(t *testing.T) {
 	}
 
 	rc := newReceiver(t)
-	svc := NewService(q, testCipher(t), NewSender(true), nil)
+	svc := NewService(pool, q, testCipher(t), NewSender(true), nil)
 	settle := func() {
 		t.Helper()
 		waitCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -399,11 +399,37 @@ func TestServiceOnPostgres(t *testing.T) {
 	})
 
 	t.Run("at most ten destinations", func(t *testing.T) {
-		for i := 1; i < maxDestinations; i++ {
-			if code, body := call(http.MethodPost, base, `{"kind":"webhook","url":"https://example.com/hook"}`); code != http.StatusCreated {
-				t.Fatalf("destination %d: status %d: %s", i+1, code, body)
+		in := Input{Kind: ptr(KindWebhook), URL: ptr("https://example.com/hook")}
+		for i := 2; i < maxDestinations; i++ {
+			if _, err := svc.Create(ctx, owner.ID, project.ID, in); err != nil {
+				t.Fatalf("destination %d: %v", i, err)
 			}
 		}
+
+		// One place left and several requests at the same moment: one gets
+		// it, the others are refused.
+		const requests = 8
+		errs := make([]error, requests)
+		var wg sync.WaitGroup
+		for i := range requests {
+			wg.Go(func() { _, errs[i] = svc.Create(ctx, owner.ID, project.ID, in) })
+		}
+		wg.Wait()
+		created := 0
+		for _, err := range errs {
+			if err == nil {
+				created++
+			} else if kind, _ := apperr.Classify(err); kind != apperr.KindInvalid {
+				t.Errorf("refused with %v, want an invalid-input error", err)
+			}
+		}
+		if created != 1 {
+			t.Errorf("%d requests were accepted, want 1", created)
+		}
+		if rows, err := q.ListAlertDestinations(ctx, project.ID); err != nil || len(rows) != maxDestinations {
+			t.Errorf("the project has %d destinations, %v, want %d", len(rows), err, maxDestinations)
+		}
+
 		if code, _ := call(http.MethodPost, base, `{"kind":"webhook","url":"https://example.com/hook"}`); code != http.StatusUnprocessableEntity {
 			t.Errorf("one too many: status %d, want 422", code)
 		}
