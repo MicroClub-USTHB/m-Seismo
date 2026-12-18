@@ -3,6 +3,15 @@ INSERT INTO alert_destinations (id, project_id, kind, name, url_ciphertext, url_
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 RETURNING *;
 
+-- name: LockProjectAlertDestinations :one
+-- Makes the requests that add a destination to one project wait for each
+-- other, so the count they check is still true when they insert. Run it in
+-- the transaction of the insert. NO KEY UPDATE leaves the rest of the
+-- project's writes alone, the reports of its apps included.
+SELECT id FROM projects
+WHERE id = $1
+FOR NO KEY UPDATE;
+
 -- name: ListAlertDestinations :many
 SELECT * FROM alert_destinations
 WHERE project_id = $1
